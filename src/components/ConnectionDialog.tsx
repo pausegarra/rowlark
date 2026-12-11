@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ArrowDownToLine, Check, ChevronDown, FlaskConical, KeyRound, LoaderCircle, LockKeyhole, Star } from 'lucide-react';
 import { api, errorMessage } from '../api';
-import { engineNames, environmentNames, newProfile, type Engine, type Environment, type Profile, type Tls } from '../model';
+import { engineNames, environmentNames, fileName, newProfile, type Engine, type Environment, type Profile, type Tls } from '../model';
+import { SqliteFileField } from './SqliteFileField';
 import { Dialog, EngineIcon, ErrorNotice } from './ui';
 
 type Props = { profile?: Profile; existing: boolean; onClose: () => void; onSave: (profile: Profile) => void };
@@ -31,13 +32,33 @@ export function ConnectionDialog({ profile, existing, onClose, onSave }: Props) 
   const [uriOpen, setUriOpen] = useState(false);
   const [uri, setUri] = useState('');
   const [advanced, setAdvanced] = useState(!!profile?.ssh || !!profile?.caFile);
-  const [busy, setBusy] = useState<'test' | 'save' | 'login'>();
+  const [busy, setBusy] = useState<'test' | 'save' | 'login' | 'pick'>();
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string }>();
   const bigQuery = form.engine === 'bigquery';
+  const sqlite = form.engine === 'sqlite';
+  const canSubmit = !busy && (!sqlite || !!form.sqlitePath);
   const patch = <K extends keyof Profile>(key: K, value: Profile[K]) => {
     setFeedback(undefined);
     setForm(current => ({ ...current, [key]: value }));
   };
+
+  const selectSqliteFile = useCallback((path: string) => {
+    const file = fileName(path);
+    setFeedback(undefined);
+    setForm(current => ({ ...current, sqlitePath: path, name: current.name.trim() ? current.name : file.replace(/\.[^.]+$/, '') || file }));
+  }, []);
+
+  const showError = useCallback((message: string) => setFeedback({ ok: false, text: message }), []);
+
+  async function chooseSqliteFile() {
+    setBusy('pick');
+    try {
+      const path = await api.pickSqliteFile();
+      if (path) selectSqliteFile(path);
+    } catch (error) {
+      showError(errorMessage(error));
+    } finally { setBusy(undefined); }
+  }
 
   function switchEngine(engine: Engine) {
     if (engine === form.engine) return;
@@ -61,6 +82,7 @@ export function ConnectionDialog({ profile, existing, onClose, onSave }: Props) 
   }
 
   async function submit(action: 'test' | 'save') {
+    if (!canSubmit) return;
     const clean = {
       ...form, name: form.name.trim(), host: form.host.trim(), database: form.database.trim(),
       project: form.project.trim(), billingProject: form.billingProject.trim(), location: form.location.trim(),
@@ -87,7 +109,7 @@ export function ConnectionDialog({ profile, existing, onClose, onSave }: Props) 
         <fieldset disabled={!!busy}>
           <div className="field-label">Engine</div>
           <div className="engine-options" role="group" aria-label="Database engine">
-            {(['postgres', 'mysql', 'bigquery'] as const).map(engine =>
+            {(Object.keys(engineNames) as Engine[]).map(engine =>
               <button type="button" key={engine} aria-pressed={form.engine === engine} className="engine-option" onClick={() => switchEngine(engine)}>
                 <EngineIcon engine={engine} size={19} /><span>{engineNames[engine]}</span>
                 {form.engine === engine && <Check size={14} className="engine-check" />}
@@ -99,7 +121,8 @@ export function ConnectionDialog({ profile, existing, onClose, onSave }: Props) 
               {Object.entries(environmentNames).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
             </select></label>
           </div>
-          {bigQuery ? <>
+          {sqlite ? <SqliteFileField path={form.sqlitePath} disabled={!!busy}
+            onChoose={() => void chooseSqliteFile()} onSelect={selectSqliteFile} onError={showError} /> : bigQuery ? <>
             <div className="fields two">
               <label>Data project<input required value={form.project} onChange={event => patch('project', event.target.value)} placeholder="my-project" spellCheck={false} /></label>
               <label>Execution project<input value={form.billingProject} onChange={event => patch('billingProject', event.target.value)} placeholder="Use data project" spellCheck={false} /></label>
@@ -154,12 +177,12 @@ export function ConnectionDialog({ profile, existing, onClose, onSave }: Props) 
         {feedback && (feedback.ok ? <div className="notice success" role="status"><Check size={16} />{feedback.text}</div> : <ErrorNotice>{feedback.text}</ErrorNotice>)}
       </div>
       <div className="dialog-footer">
-        <button type="button" className="button secondary" disabled={!!busy} onClick={event => {
+        <button type="button" className="button secondary" disabled={!canSubmit} onClick={event => {
           if (event.currentTarget.form?.reportValidity()) void submit('test');
         }}>{busy === 'test' ? <LoaderCircle size={15} className="spin" /> : <FlaskConical size={15} />} Test</button>
         <div className="spacer" />
         <button type="button" className="button text" disabled={!!busy} onClick={onClose}>Cancel</button>
-        <button type="submit" className="button primary" disabled={!!busy}>{busy === 'save' && <LoaderCircle size={15} className="spin" />} Save connection</button>
+        <button type="submit" className="button primary" disabled={!canSubmit}>{busy === 'save' && <LoaderCircle size={15} className="spin" />} Save connection</button>
       </div>
     </form>
   </Dialog>;

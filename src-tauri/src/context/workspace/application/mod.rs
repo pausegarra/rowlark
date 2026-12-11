@@ -45,6 +45,9 @@ impl Workspace {
 
     pub async fn save(&self, profile: Profile, password: Option<String>) -> Result<()> {
         profile.validate()?;
+        if profile.engine == Engine::Sqlite {
+            self.opener.open(&profile, "").await?;
+        }
         let mut sessions = self.sessions.write().await;
         self.profiles.save(profile.clone(), password).await?;
         sessions.remove(&profile.id);
@@ -60,9 +63,10 @@ impl Workspace {
 
     pub async fn test(&self, profile: Profile, password: Option<String>) -> Result<()> {
         profile.validate()?;
-        let existing = match password {
-            Some(password) => password,
-            None => match self.profiles.get(&profile.id).await {
+        let existing = match (profile.engine.uses_password(), password) {
+            (false, _) => String::new(),
+            (true, Some(password)) => password,
+            (true, None) => match self.profiles.get(&profile.id).await {
                 Ok((_, password)) => password,
                 Err(error) if error.code == "notFound" => String::new(),
                 Err(error) => return Err(error),

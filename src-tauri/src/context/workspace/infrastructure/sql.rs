@@ -115,7 +115,7 @@ impl Sql {
                         .map_err(sql_error)?,
                 )
             }
-            Engine::Bigquery => unreachable!(),
+            Engine::Bigquery | Engine::Sqlite => unreachable!(),
         };
         Ok(Self {
             pool,
@@ -223,7 +223,7 @@ fn quote(engine: Engine, identifier: &str) -> String {
     )
 }
 
-fn browse_statement(
+pub(super) fn browse_statement(
     engine: Engine,
     object: &Object,
     options: &Browse,
@@ -244,10 +244,10 @@ fn browse_statement(
     let filter = match (&options.filter_column, &options.filter_value) {
         (Some(name), Some(_)) => {
             let name = checked(name)?;
-            if engine == Engine::Mysql {
-                format!(" WHERE LOCATE(LOWER(?), LOWER(CAST({name} AS CHAR))) > 0")
-            } else {
-                format!(" WHERE strpos(lower(CAST({name} AS TEXT)), lower($1)) > 0")
+            match engine {
+                Engine::Mysql => format!(" WHERE LOCATE(LOWER(?), LOWER(CAST({name} AS CHAR))) > 0"),
+                Engine::Sqlite => format!(" WHERE instr(lower(CAST({name} AS TEXT)), lower(?)) > 0"),
+                _ => format!(" WHERE strpos(lower(CAST({name} AS TEXT)), lower($1)) > 0"),
             }
         }
         _ => String::new(),
@@ -322,7 +322,7 @@ fn pg_native_value(data_type: &str) -> bool {
     )
 }
 
-fn column(name: &str, data_type: &str) -> Column {
+pub(super) fn column(name: &str, data_type: &str) -> Column {
     Column {
         name: name.into(),
         data_type: data_type.into(),
@@ -765,6 +765,7 @@ mod tests {
             billing_project: String::new(),
             location: String::new(),
             max_bytes_billed: String::new(),
+            sqlite_path: String::new(),
         }
     }
 

@@ -98,12 +98,12 @@ impl Profiles for FileProfiles {
             .into_iter()
             .find(|profile| profile.id == id)
             .ok_or_else(|| Failure::new("notFound", "The connection no longer exists."))?;
-        let password = if profile.engine == Engine::Bigquery {
-            String::new()
-        } else {
+        let password = if profile.engine.uses_password() {
             String::from_utf8(get_password(id)?.unwrap_or_default()).map_err(|_| {
                 Failure::new("keychain", "The saved Keychain password is not valid text.")
             })?
+        } else {
+            String::new()
         };
         Ok((profile, password))
     }
@@ -115,10 +115,13 @@ impl Profiles for FileProfiles {
         let _lock = self.lock.lock().await;
         let mut profiles = self.read()?;
         let id = profile.id.clone();
-        let new_secret = if profile.engine == Engine::Bigquery {
+        let saved = profiles.iter_mut().find(|saved| saved.id == id);
+        let new_secret = if profile.engine.uses_password() {
+            password
+        } else if saved.as_ref().is_some_and(|saved| saved.engine.uses_password()) {
             Some(String::new())
         } else {
-            password
+            None
         };
         let previous = if new_secret.is_some() {
             get_password(&id)?
@@ -128,7 +131,7 @@ impl Profiles for FileProfiles {
         if let Some(password) = &new_secret {
             store_password(&id, Some(password.as_bytes()))?;
         }
-        if let Some(saved) = profiles.iter_mut().find(|saved| saved.id == id) {
+        if let Some(saved) = saved {
             *saved = profile;
         } else {
             profiles.push(profile);
@@ -145,18 +148,20 @@ impl Profiles for FileProfiles {
     async fn remove(&self, id: &str) -> Result<()> {
         let _lock = self.lock.lock().await;
         let original = self.read()?;
+        let Some(removed) = original.iter().find(|profile| profile.id == id) else {
+            return Ok(());
+        };
         let profiles: Vec<_> = original
             .iter()
             .filter(|profile| profile.id != id)
             .cloned()
             .collect();
-        if profiles.len() == original.len() {
-            return Ok(());
-        }
         self.write(&profiles)?;
-        if let Err(error) = store_password(id, None) {
-            self.write(&original)?;
-            return Err(error);
+        if removed.engine.uses_password() {
+            if let Err(error) = store_password(id, None) {
+                self.write(&original)?;
+                return Err(error);
+            }
         }
         Ok(())
     }
