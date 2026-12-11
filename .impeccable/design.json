@@ -1,0 +1,951 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-10T22:29:12Z",
+  "title": "Design System: Rowlark",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Lavanda activa",
+        "tonalRamp": [
+          "oklch(15% 0.0620 303.0)",
+          "oklch(26% 0.0960 303.0)",
+          "oklch(38% 0.1256 303.0)",
+          "oklch(50% 0.1477 303.0)",
+          "oklch(62% 0.1477 303.0)",
+          "oklch(74% 0.1241 303.0)",
+          "oklch(86% 0.0886 303.0)",
+          "oklch(95% 0.0443 303.0)"
+        ]
+      },
+      "primary-dark": {
+        "role": "primary",
+        "displayName": "Lavanda activa · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0479 305.9)",
+          "oklch(26% 0.0741 305.9)",
+          "oklch(38% 0.0969 305.9)",
+          "oklch(50% 0.1140 305.9)",
+          "oklch(62% 0.1140 305.9)",
+          "oklch(74% 0.0958 305.9)",
+          "oklch(86% 0.0684 305.9)",
+          "oklch(95% 0.0342 305.9)"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Lavanda de realce",
+        "tonalRamp": [
+          "oklch(15% 0.0577 302.9)",
+          "oklch(26% 0.0893 302.9)",
+          "oklch(38% 0.1168 302.9)",
+          "oklch(50% 0.1374 302.9)",
+          "oklch(62% 0.1374 302.9)",
+          "oklch(74% 0.1154 302.9)",
+          "oklch(86% 0.0824 302.9)",
+          "oklch(95% 0.0412 302.9)"
+        ]
+      },
+      "accent-dark": {
+        "role": "primary",
+        "displayName": "Lavanda de realce · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0457 305.1)",
+          "oklch(26% 0.0707 305.1)",
+          "oklch(38% 0.0925 305.1)",
+          "oklch(50% 0.1088 305.1)",
+          "oklch(62% 0.1088 305.1)",
+          "oklch(74% 0.0914 305.1)",
+          "oklch(86% 0.0653 305.1)",
+          "oklch(95% 0.0326 305.1)"
+        ]
+      },
+      "accent-text": {
+        "role": "primary",
+        "displayName": "Tinta lavanda",
+        "tonalRamp": [
+          "oklch(15% 0.0571 302.2)",
+          "oklch(26% 0.0884 302.2)",
+          "oklch(38% 0.1155 302.2)",
+          "oklch(50% 0.1359 302.2)",
+          "oklch(62% 0.1359 302.2)",
+          "oklch(74% 0.1142 302.2)",
+          "oklch(86% 0.0816 302.2)",
+          "oklch(95% 0.0408 302.2)"
+        ]
+      },
+      "accent-text-dark": {
+        "role": "primary",
+        "displayName": "Tinta lavanda · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0310 306.2)",
+          "oklch(26% 0.0480 306.2)",
+          "oklch(38% 0.0628 306.2)",
+          "oklch(50% 0.0739 306.2)",
+          "oklch(62% 0.0739 306.2)",
+          "oklch(74% 0.0621 306.2)",
+          "oklch(86% 0.0443 306.2)",
+          "oklch(95% 0.0222 306.2)"
+        ]
+      },
+      "accent-on": {
+        "role": "primary",
+        "displayName": "Texto sobre lavanda",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.0)",
+          "oklch(26% 0.0000 0.0)",
+          "oklch(38% 0.0000 0.0)",
+          "oklch(50% 0.0000 0.0)",
+          "oklch(62% 0.0000 0.0)",
+          "oklch(74% 0.0000 0.0)",
+          "oklch(86% 0.0000 0.0)",
+          "oklch(95% 0.0000 0.0)"
+        ]
+      },
+      "accent-on-dark": {
+        "role": "primary",
+        "displayName": "Texto sobre lavanda · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0242 302.2)",
+          "oklch(26% 0.0374 302.2)",
+          "oklch(38% 0.0489 302.2)",
+          "oklch(50% 0.0576 302.2)",
+          "oklch(62% 0.0576 302.2)",
+          "oklch(74% 0.0484 302.2)",
+          "oklch(86% 0.0345 302.2)",
+          "oklch(95% 0.0173 302.2)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Fondo de contenido",
+        "tonalRamp": [
+          "oklch(15% 0.0017 301.4)",
+          "oklch(26% 0.0027 301.4)",
+          "oklch(38% 0.0035 301.4)",
+          "oklch(50% 0.0041 301.4)",
+          "oklch(62% 0.0041 301.4)",
+          "oklch(74% 0.0034 301.4)",
+          "oklch(86% 0.0025 301.4)",
+          "oklch(95% 0.0012 301.4)"
+        ]
+      },
+      "surface-dark": {
+        "role": "neutral",
+        "displayName": "Fondo de contenido · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0059 298.3)",
+          "oklch(26% 0.0091 298.3)",
+          "oklch(38% 0.0119 298.3)",
+          "oklch(50% 0.0140 298.3)",
+          "oklch(62% 0.0140 298.3)",
+          "oklch(74% 0.0117 298.3)",
+          "oklch(86% 0.0084 298.3)",
+          "oklch(95% 0.0042 298.3)"
+        ]
+      },
+      "surface-deep": {
+        "role": "neutral",
+        "displayName": "Capa de barras y filas pares",
+        "tonalRamp": [
+          "oklch(15% 0.0036 308.4)",
+          "oklch(26% 0.0056 308.4)",
+          "oklch(38% 0.0073 308.4)",
+          "oklch(50% 0.0085 308.4)",
+          "oklch(62% 0.0085 308.4)",
+          "oklch(74% 0.0072 308.4)",
+          "oklch(86% 0.0051 308.4)",
+          "oklch(95% 0.0026 308.4)"
+        ]
+      },
+      "surface-deep-dark": {
+        "role": "neutral",
+        "displayName": "Capa de barras y filas pares · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0060 298.2)",
+          "oklch(26% 0.0092 298.2)",
+          "oklch(38% 0.0121 298.2)",
+          "oklch(50% 0.0142 298.2)",
+          "oklch(62% 0.0142 298.2)",
+          "oklch(74% 0.0119 298.2)",
+          "oklch(86% 0.0085 298.2)",
+          "oklch(95% 0.0043 298.2)"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Panel ciruela",
+        "tonalRamp": [
+          "oklch(15% 0.0041 305.4)",
+          "oklch(26% 0.0064 305.4)",
+          "oklch(38% 0.0083 305.4)",
+          "oklch(50% 0.0098 305.4)",
+          "oklch(62% 0.0098 305.4)",
+          "oklch(74% 0.0082 305.4)",
+          "oklch(86% 0.0059 305.4)",
+          "oklch(95% 0.0029 305.4)"
+        ]
+      },
+      "panel-dark": {
+        "role": "neutral",
+        "displayName": "Panel ciruela · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0074 300.3)",
+          "oklch(26% 0.0114 300.3)",
+          "oklch(38% 0.0149 300.3)",
+          "oklch(50% 0.0175 300.3)",
+          "oklch(62% 0.0175 300.3)",
+          "oklch(74% 0.0147 300.3)",
+          "oklch(86% 0.0105 300.3)",
+          "oklch(95% 0.0053 300.3)"
+        ]
+      },
+      "titlebar": {
+        "role": "neutral",
+        "displayName": "Barras de ventana",
+        "tonalRamp": [
+          "oklch(15% 0.0048 308.3)",
+          "oklch(26% 0.0074 308.3)",
+          "oklch(38% 0.0097 308.3)",
+          "oklch(50% 0.0115 308.3)",
+          "oklch(62% 0.0115 308.3)",
+          "oklch(74% 0.0096 308.3)",
+          "oklch(86% 0.0069 308.3)",
+          "oklch(95% 0.0034 308.3)"
+        ]
+      },
+      "titlebar-dark": {
+        "role": "neutral",
+        "displayName": "Barras de ventana · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0089 301.5)",
+          "oklch(26% 0.0138 301.5)",
+          "oklch(38% 0.0180 301.5)",
+          "oklch(50% 0.0212 301.5)",
+          "oklch(62% 0.0212 301.5)",
+          "oklch(74% 0.0178 301.5)",
+          "oklch(86% 0.0127 301.5)",
+          "oklch(95% 0.0064 301.5)"
+        ]
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Superficie elevada",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.0)",
+          "oklch(26% 0.0000 0.0)",
+          "oklch(38% 0.0000 0.0)",
+          "oklch(50% 0.0000 0.0)",
+          "oklch(62% 0.0000 0.0)",
+          "oklch(74% 0.0000 0.0)",
+          "oklch(86% 0.0000 0.0)",
+          "oklch(95% 0.0000 0.0)"
+        ]
+      },
+      "raised-dark": {
+        "role": "neutral",
+        "displayName": "Superficie elevada · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0104 302.3)",
+          "oklch(26% 0.0161 302.3)",
+          "oklch(38% 0.0210 302.3)",
+          "oklch(50% 0.0247 302.3)",
+          "oklch(62% 0.0247 302.3)",
+          "oklch(74% 0.0207 302.3)",
+          "oklch(86% 0.0148 302.3)",
+          "oklch(95% 0.0074 302.3)"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "Realce del puntero",
+        "tonalRamp": [
+          "oklch(15% 0.0065 306.4)",
+          "oklch(26% 0.0101 306.4)",
+          "oklch(38% 0.0132 306.4)",
+          "oklch(50% 0.0156 306.4)",
+          "oklch(62% 0.0156 306.4)",
+          "oklch(74% 0.0131 306.4)",
+          "oklch(86% 0.0093 306.4)",
+          "oklch(95% 0.0047 306.4)"
+        ]
+      },
+      "hover-dark": {
+        "role": "neutral",
+        "displayName": "Realce del puntero · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0118 299.8)",
+          "oklch(26% 0.0183 299.8)",
+          "oklch(38% 0.0240 299.8)",
+          "oklch(50% 0.0282 299.8)",
+          "oklch(62% 0.0282 299.8)",
+          "oklch(74% 0.0237 299.8)",
+          "oklch(86% 0.0169 299.8)",
+          "oklch(95% 0.0085 299.8)"
+        ]
+      },
+      "selected": {
+        "role": "primary",
+        "displayName": "Relleno seleccionado",
+        "tonalRamp": [
+          "oklch(15% 0.0143 304.5)",
+          "oklch(26% 0.0221 304.5)",
+          "oklch(38% 0.0289 304.5)",
+          "oklch(50% 0.0339 304.5)",
+          "oklch(62% 0.0339 304.5)",
+          "oklch(74% 0.0285 304.5)",
+          "oklch(86% 0.0204 304.5)",
+          "oklch(95% 0.0102 304.5)"
+        ]
+      },
+      "selected-dark": {
+        "role": "primary",
+        "displayName": "Relleno seleccionado · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0206 300.6)",
+          "oklch(26% 0.0319 300.6)",
+          "oklch(38% 0.0417 300.6)",
+          "oklch(50% 0.0491 300.6)",
+          "oklch(62% 0.0491 300.6)",
+          "oklch(74% 0.0412 300.6)",
+          "oklch(86% 0.0294 300.6)",
+          "oklch(95% 0.0147 300.6)"
+        ]
+      },
+      "selection": {
+        "role": "primary",
+        "displayName": "Selección de texto",
+        "tonalRamp": [
+          "oklch(15% 0.0284 304.3)",
+          "oklch(26% 0.0439 304.3)",
+          "oklch(38% 0.0575 304.3)",
+          "oklch(50% 0.0676 304.3)",
+          "oklch(62% 0.0676 304.3)",
+          "oklch(74% 0.0568 304.3)",
+          "oklch(86% 0.0406 304.3)",
+          "oklch(95% 0.0203 304.3)"
+        ]
+      },
+      "selection-dark": {
+        "role": "primary",
+        "displayName": "Selección de texto · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0302 304.5)",
+          "oklch(26% 0.0467 304.5)",
+          "oklch(38% 0.0610 304.5)",
+          "oklch(50% 0.0718 304.5)",
+          "oklch(62% 0.0718 304.5)",
+          "oklch(74% 0.0603 304.5)",
+          "oklch(86% 0.0431 304.5)",
+          "oklch(95% 0.0215 304.5)"
+        ]
+      },
+      "input": {
+        "role": "neutral",
+        "displayName": "Fondo de campo",
+        "tonalRamp": [
+          "oklch(15% 0.0024 308.4)",
+          "oklch(26% 0.0037 308.4)",
+          "oklch(38% 0.0048 308.4)",
+          "oklch(50% 0.0057 308.4)",
+          "oklch(62% 0.0057 308.4)",
+          "oklch(74% 0.0048 308.4)",
+          "oklch(86% 0.0034 308.4)",
+          "oklch(95% 0.0017 308.4)"
+        ]
+      },
+      "input-dark": {
+        "role": "neutral",
+        "displayName": "Fondo de campo · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0104 302.3)",
+          "oklch(26% 0.0162 302.3)",
+          "oklch(38% 0.0211 302.3)",
+          "oklch(50% 0.0249 302.3)",
+          "oklch(62% 0.0249 302.3)",
+          "oklch(74% 0.0209 302.3)",
+          "oklch(86% 0.0149 302.3)",
+          "oklch(95% 0.0075 302.3)"
+        ]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Divisor fino",
+        "tonalRamp": [
+          "oklch(15% 0.0084 305.2)",
+          "oklch(26% 0.0130 305.2)",
+          "oklch(38% 0.0170 305.2)",
+          "oklch(50% 0.0200 305.2)",
+          "oklch(62% 0.0200 305.2)",
+          "oklch(74% 0.0168 305.2)",
+          "oklch(86% 0.0120 305.2)",
+          "oklch(95% 0.0060 305.2)"
+        ]
+      },
+      "border-dark": {
+        "role": "neutral",
+        "displayName": "Divisor fino · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0117 303.0)",
+          "oklch(26% 0.0180 303.0)",
+          "oklch(38% 0.0236 303.0)",
+          "oklch(50% 0.0277 303.0)",
+          "oklch(62% 0.0277 303.0)",
+          "oklch(74% 0.0233 303.0)",
+          "oklch(86% 0.0166 303.0)",
+          "oklch(95% 0.0083 303.0)"
+        ]
+      },
+      "border-strong": {
+        "role": "neutral",
+        "displayName": "Borde de control",
+        "tonalRamp": [
+          "oklch(15% 0.0101 310.7)",
+          "oklch(26% 0.0156 310.7)",
+          "oklch(38% 0.0203 310.7)",
+          "oklch(50% 0.0239 310.7)",
+          "oklch(62% 0.0239 310.7)",
+          "oklch(74% 0.0201 310.7)",
+          "oklch(86% 0.0144 310.7)",
+          "oklch(95% 0.0072 310.7)"
+        ]
+      },
+      "border-strong-dark": {
+        "role": "neutral",
+        "displayName": "Borde de control · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0165 307.3)",
+          "oklch(26% 0.0255 307.3)",
+          "oklch(38% 0.0334 307.3)",
+          "oklch(50% 0.0393 307.3)",
+          "oklch(62% 0.0393 307.3)",
+          "oklch(74% 0.0330 307.3)",
+          "oklch(86% 0.0236 307.3)",
+          "oklch(95% 0.0118 307.3)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Texto principal",
+        "tonalRamp": [
+          "oklch(15% 0.0115 304.0)",
+          "oklch(26% 0.0179 304.0)",
+          "oklch(38% 0.0234 304.0)",
+          "oklch(50% 0.0275 304.0)",
+          "oklch(62% 0.0275 304.0)",
+          "oklch(74% 0.0231 304.0)",
+          "oklch(86% 0.0165 304.0)",
+          "oklch(95% 0.0082 304.0)"
+        ]
+      },
+      "text-dark": {
+        "role": "neutral",
+        "displayName": "Texto principal · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0053 306.0)",
+          "oklch(26% 0.0082 306.0)",
+          "oklch(38% 0.0108 306.0)",
+          "oklch(50% 0.0127 306.0)",
+          "oklch(62% 0.0127 306.0)",
+          "oklch(74% 0.0107 306.0)",
+          "oklch(86% 0.0076 306.0)",
+          "oklch(95% 0.0038 306.0)"
+        ]
+      },
+      "text-secondary": {
+        "role": "neutral",
+        "displayName": "Texto secundario",
+        "tonalRamp": [
+          "oklch(15% 0.0158 303.5)",
+          "oklch(26% 0.0245 303.5)",
+          "oklch(38% 0.0320 303.5)",
+          "oklch(50% 0.0377 303.5)",
+          "oklch(62% 0.0377 303.5)",
+          "oklch(74% 0.0317 303.5)",
+          "oklch(86% 0.0226 303.5)",
+          "oklch(95% 0.0113 303.5)"
+        ]
+      },
+      "text-secondary-dark": {
+        "role": "neutral",
+        "displayName": "Texto secundario · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0118 307.0)",
+          "oklch(26% 0.0182 307.0)",
+          "oklch(38% 0.0238 307.0)",
+          "oklch(50% 0.0280 307.0)",
+          "oklch(62% 0.0280 307.0)",
+          "oklch(74% 0.0235 307.0)",
+          "oklch(86% 0.0168 307.0)",
+          "oklch(95% 0.0084 307.0)"
+        ]
+      },
+      "text-muted": {
+        "role": "neutral",
+        "displayName": "Texto de metadatos",
+        "tonalRamp": [
+          "oklch(15% 0.0156 307.6)",
+          "oklch(26% 0.0242 307.6)",
+          "oklch(38% 0.0316 307.6)",
+          "oklch(50% 0.0372 307.6)",
+          "oklch(62% 0.0372 307.6)",
+          "oklch(74% 0.0312 307.6)",
+          "oklch(86% 0.0223 307.6)",
+          "oklch(95% 0.0112 307.6)"
+        ]
+      },
+      "text-muted-dark": {
+        "role": "neutral",
+        "displayName": "Texto de metadatos · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0155 307.9)",
+          "oklch(26% 0.0240 307.9)",
+          "oklch(38% 0.0313 307.9)",
+          "oklch(50% 0.0369 307.9)",
+          "oklch(62% 0.0369 307.9)",
+          "oklch(74% 0.0310 307.9)",
+          "oklch(86% 0.0221 307.9)",
+          "oklch(95% 0.0111 307.9)"
+        ]
+      },
+      "muted-decor": {
+        "role": "neutral",
+        "displayName": "Icono discreto",
+        "tonalRamp": [
+          "oklch(15% 0.0151 309.7)",
+          "oklch(26% 0.0233 309.7)",
+          "oklch(38% 0.0305 309.7)",
+          "oklch(50% 0.0358 309.7)",
+          "oklch(62% 0.0358 309.7)",
+          "oklch(74% 0.0301 309.7)",
+          "oklch(86% 0.0215 309.7)",
+          "oklch(95% 0.0108 309.7)"
+        ]
+      },
+      "muted-decor-dark": {
+        "role": "neutral",
+        "displayName": "Icono discreto · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0175 307.7)",
+          "oklch(26% 0.0271 307.7)",
+          "oklch(38% 0.0354 307.7)",
+          "oklch(50% 0.0417 307.7)",
+          "oklch(62% 0.0417 307.7)",
+          "oklch(74% 0.0350 307.7)",
+          "oklch(86% 0.0250 307.7)",
+          "oklch(95% 0.0125 307.7)"
+        ]
+      },
+      "badge-green": {
+        "role": "success",
+        "displayName": "Fondo verde",
+        "tonalRamp": [
+          "oklch(15% 0.0077 166.4)",
+          "oklch(26% 0.0120 166.4)",
+          "oklch(38% 0.0156 166.4)",
+          "oklch(50% 0.0184 166.4)",
+          "oklch(62% 0.0184 166.4)",
+          "oklch(74% 0.0155 166.4)",
+          "oklch(86% 0.0110 166.4)",
+          "oklch(95% 0.0055 166.4)"
+        ]
+      },
+      "badge-green-dark": {
+        "role": "success",
+        "displayName": "Fondo verde · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0132 169.6)",
+          "oklch(26% 0.0204 169.6)",
+          "oklch(38% 0.0267 169.6)",
+          "oklch(50% 0.0314 169.6)",
+          "oklch(62% 0.0314 169.6)",
+          "oklch(74% 0.0264 169.6)",
+          "oklch(86% 0.0189 169.6)",
+          "oklch(95% 0.0094 169.6)"
+        ]
+      },
+      "green": {
+        "role": "success",
+        "displayName": "Verde de confirmación",
+        "tonalRamp": [
+          "oklch(15% 0.0342 160.8)",
+          "oklch(26% 0.0529 160.8)",
+          "oklch(38% 0.0691 160.8)",
+          "oklch(50% 0.0813 160.8)",
+          "oklch(62% 0.0813 160.8)",
+          "oklch(74% 0.0683 160.8)",
+          "oklch(86% 0.0488 160.8)",
+          "oklch(95% 0.0244 160.8)"
+        ]
+      },
+      "green-dark": {
+        "role": "success",
+        "displayName": "Verde de confirmación · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0318 158.0)",
+          "oklch(26% 0.0493 158.0)",
+          "oklch(38% 0.0644 158.0)",
+          "oklch(50% 0.0758 158.0)",
+          "oklch(62% 0.0758 158.0)",
+          "oklch(74% 0.0637 158.0)",
+          "oklch(86% 0.0455 158.0)",
+          "oklch(95% 0.0227 158.0)"
+        ]
+      },
+      "badge-blue": {
+        "role": "info",
+        "displayName": "Fondo azul",
+        "tonalRamp": [
+          "oklch(15% 0.0091 265.8)",
+          "oklch(26% 0.0141 265.8)",
+          "oklch(38% 0.0184 265.8)",
+          "oklch(50% 0.0216 265.8)",
+          "oklch(62% 0.0216 265.8)",
+          "oklch(74% 0.0182 265.8)",
+          "oklch(86% 0.0130 265.8)",
+          "oklch(95% 0.0065 265.8)"
+        ]
+      },
+      "badge-blue-dark": {
+        "role": "info",
+        "displayName": "Fondo azul · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0194 262.2)",
+          "oklch(26% 0.0300 262.2)",
+          "oklch(38% 0.0392 262.2)",
+          "oklch(50% 0.0462 262.2)",
+          "oklch(62% 0.0462 262.2)",
+          "oklch(74% 0.0388 262.2)",
+          "oklch(86% 0.0277 262.2)",
+          "oklch(95% 0.0139 262.2)"
+        ]
+      },
+      "blue": {
+        "role": "info",
+        "displayName": "Azul informativo",
+        "tonalRamp": [
+          "oklch(15% 0.0365 260.0)",
+          "oklch(26% 0.0564 260.0)",
+          "oklch(38% 0.0738 260.0)",
+          "oklch(50% 0.0868 260.0)",
+          "oklch(62% 0.0868 260.0)",
+          "oklch(74% 0.0729 260.0)",
+          "oklch(86% 0.0521 260.0)",
+          "oklch(95% 0.0260 260.0)"
+        ]
+      },
+      "blue-dark": {
+        "role": "info",
+        "displayName": "Azul informativo · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0321 260.1)",
+          "oklch(26% 0.0496 260.1)",
+          "oklch(38% 0.0649 260.1)",
+          "oklch(50% 0.0763 260.1)",
+          "oklch(62% 0.0763 260.1)",
+          "oklch(74% 0.0641 260.1)",
+          "oklch(86% 0.0458 260.1)",
+          "oklch(95% 0.0229 260.1)"
+        ]
+      },
+      "badge-yellow": {
+        "role": "warning",
+        "displayName": "Fondo ámbar",
+        "tonalRamp": [
+          "oklch(15% 0.0113 85.7)",
+          "oklch(26% 0.0175 85.7)",
+          "oklch(38% 0.0229 85.7)",
+          "oklch(50% 0.0270 85.7)",
+          "oklch(62% 0.0270 85.7)",
+          "oklch(74% 0.0227 85.7)",
+          "oklch(86% 0.0162 85.7)",
+          "oklch(95% 0.0081 85.7)"
+        ]
+      },
+      "badge-yellow-dark": {
+        "role": "warning",
+        "displayName": "Fondo ámbar · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0123 81.7)",
+          "oklch(26% 0.0191 81.7)",
+          "oklch(38% 0.0250 81.7)",
+          "oklch(50% 0.0294 81.7)",
+          "oklch(62% 0.0294 81.7)",
+          "oklch(74% 0.0247 81.7)",
+          "oklch(86% 0.0176 81.7)",
+          "oklch(95% 0.0088 81.7)"
+        ]
+      },
+      "yellow": {
+        "role": "warning",
+        "displayName": "Ámbar de aviso",
+        "tonalRamp": [
+          "oklch(15% 0.0342 76.1)",
+          "oklch(26% 0.0530 76.1)",
+          "oklch(38% 0.0693 76.1)",
+          "oklch(50% 0.0815 76.1)",
+          "oklch(62% 0.0815 76.1)",
+          "oklch(74% 0.0685 76.1)",
+          "oklch(86% 0.0489 76.1)",
+          "oklch(95% 0.0245 76.1)"
+        ]
+      },
+      "yellow-dark": {
+        "role": "warning",
+        "displayName": "Ámbar de aviso · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0398 82.2)",
+          "oklch(26% 0.0615 82.2)",
+          "oklch(38% 0.0805 82.2)",
+          "oklch(50% 0.0947 82.2)",
+          "oklch(62% 0.0947 82.2)",
+          "oklch(74% 0.0795 82.2)",
+          "oklch(86% 0.0568 82.2)",
+          "oklch(95% 0.0284 82.2)"
+        ]
+      },
+      "badge-red": {
+        "role": "error",
+        "displayName": "Fondo rosa",
+        "tonalRamp": [
+          "oklch(15% 0.0093 356.3)",
+          "oklch(26% 0.0144 356.3)",
+          "oklch(38% 0.0188 356.3)",
+          "oklch(50% 0.0221 356.3)",
+          "oklch(62% 0.0221 356.3)",
+          "oklch(74% 0.0186 356.3)",
+          "oklch(86% 0.0133 356.3)",
+          "oklch(95% 0.0066 356.3)"
+        ]
+      },
+      "badge-red-dark": {
+        "role": "error",
+        "displayName": "Fondo rosa · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0167 344.6)",
+          "oklch(26% 0.0259 344.6)",
+          "oklch(38% 0.0338 344.6)",
+          "oklch(50% 0.0398 344.6)",
+          "oklch(62% 0.0398 344.6)",
+          "oklch(74% 0.0334 344.6)",
+          "oklch(86% 0.0239 344.6)",
+          "oklch(95% 0.0119 344.6)"
+        ]
+      },
+      "red": {
+        "role": "error",
+        "displayName": "Rosa de error",
+        "tonalRamp": [
+          "oklch(15% 0.0505 2.5)",
+          "oklch(26% 0.0782 2.5)",
+          "oklch(38% 0.1023 2.5)",
+          "oklch(50% 0.1204 2.5)",
+          "oklch(62% 0.1204 2.5)",
+          "oklch(74% 0.1011 2.5)",
+          "oklch(86% 0.0722 2.5)",
+          "oklch(95% 0.0361 2.5)"
+        ]
+      },
+      "red-dark": {
+        "role": "error",
+        "displayName": "Rosa de error · oscuro",
+        "tonalRamp": [
+          "oklch(15% 0.0336 357.7)",
+          "oklch(26% 0.0519 357.7)",
+          "oklch(38% 0.0679 357.7)",
+          "oklch(50% 0.0799 357.7)",
+          "oklch(62% 0.0799 357.7)",
+          "oklch(74% 0.0671 357.7)",
+          "oklch(86% 0.0479 357.7)",
+          "oklch(95% 0.0240 357.7)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Nombre del objeto",
+        "purpose": "Identifica la tabla o vista abierta."
+      },
+      "title": {
+        "displayName": "Nombre de Rowlark",
+        "purpose": "Acompaña la pluma en la barra de título."
+      },
+      "body": {
+        "displayName": "Texto base",
+        "purpose": "Define la tipografía general de la ventana."
+      },
+      "control": {
+        "displayName": "Botón",
+        "purpose": "Presenta la etiqueta de acción en los botones."
+      },
+      "cell": {
+        "displayName": "Celda",
+        "purpose": "Mantiene legibles los datos en una cuadrícula compacta."
+      },
+      "label": {
+        "displayName": "Etiqueta de campo",
+        "purpose": "Identifica los campos del formulario."
+      },
+      "mono": {
+        "displayName": "Valor monoespaciado",
+        "purpose": "Distingue claves, cifras, índices y datos estructurados."
+      }
+    },
+    "shadows": [
+      {
+        "name": "dialog-light",
+        "value": "0 18px 58px rgba(34, 20, 45, .16)",
+        "purpose": "Eleva el diálogo en tema claro."
+      },
+      {
+        "name": "dialog-dark",
+        "value": "0 18px 58px rgba(0, 0, 0, .35)",
+        "purpose": "Eleva el diálogo en tema oscuro."
+      },
+      {
+        "name": "active-tab-line",
+        "value": "inset 0 2px var(--accent-strong)",
+        "purpose": "Marca la pestaña activa con una línea lavanda."
+      }
+    ],
+    "motion": [
+      {
+        "name": "control-transition",
+        "value": "140ms ease",
+        "purpose": "Aplica cambios de color en controles y rotación en el árbol."
+      },
+      {
+        "name": "loading-spin",
+        "value": "850ms linear infinite",
+        "purpose": "Anima el indicador de carga."
+      },
+      {
+        "name": "reduced-motion",
+        "value": ".001ms",
+        "purpose": "Acorta transiciones y animaciones cuando macOS solicita movimiento reducido."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "workspace-compact",
+        "value": "950px"
+      },
+      {
+        "name": "workspace-narrow",
+        "value": "780px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Botón principal",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Confirma la acción principal del formulario.",
+      "html": "<button type=\"button\" class=\"ds-button-primary\">Guardar conexión</button>",
+      "css": ".ds-button-primary { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 0 12px; border: 1px solid transparent; border-radius: 7px; font: 570 12px/1.45 -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; cursor: pointer; transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease; background: var(--accent-strong, #7448a6); color: var(--accent-on, #fff); } .ds-button-primary:hover:not(:disabled) { background: var(--accent, #6a4298); filter: brightness(1.05); } .ds-button-primary:focus-visible { outline: 2px solid var(--accent-strong, #7448a6); outline-offset: -2px; } .ds-button-primary:disabled { opacity: .48; cursor: default; } @media (prefers-reduced-motion: reduce) { .ds-button-primary { transition-duration: .001ms; } }"
+    },
+    {
+      "name": "Botón secundario",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Comprueba la conexión antes de guardar el perfil.",
+      "html": "<button type=\"button\" class=\"ds-button-secondary\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M10 2v7.31m4 0V2M8.5 2h7M14 9.3l5.4 9a2 2 0 0 1-1.7 3H6.3a2 2 0 0 1-1.7-3l5.4-9M7 16h10\"/></svg>Probar</button>",
+      "css": ".ds-button-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 0 12px; border: 1px solid transparent; border-radius: 7px; font: 570 12px/1.45 -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; cursor: pointer; transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease; background: var(--input, #faf8fc); color: var(--text-secondary, #51485e); border-color: var(--border-strong, #d3cada); } .ds-button-secondary:hover:not(:disabled) { background: var(--hover, #eee9f4); color: var(--text, #231d2b); border-color: var(--muted-decor, #84788e); } .ds-button-secondary:focus-visible { outline: 2px solid var(--accent-strong, #7448a6); outline-offset: -2px; } .ds-button-secondary:disabled { opacity: .48; cursor: default; } @media (prefers-reduced-motion: reduce) { .ds-button-secondary { transition-duration: .001ms; } }"
+    },
+    {
+      "name": "Botón de peligro",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Destaca la eliminación de un perfil.",
+      "html": "<button type=\"button\" class=\"ds-button-danger\">Eliminar perfil</button>",
+      "css": ".ds-button-danger { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 0 12px; border: 1px solid transparent; border-radius: 7px; font: 570 12px/1.45 -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; cursor: pointer; transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease; background: var(--badge-red, #f7e4ea); color: var(--red, #943d59); border-color: var(--red, #943d59); } .ds-button-danger:hover:not(:disabled) { filter: brightness(1.1); } .ds-button-danger:focus-visible { outline: 2px solid var(--accent-strong, #7448a6); outline-offset: -2px; } .ds-button-danger:disabled { opacity: .48; cursor: default; } @media (prefers-reduced-motion: reduce) { .ds-button-danger { transition-duration: .001ms; } }"
+    },
+    {
+      "name": "Herramienta de icono",
+      "kind": "button",
+      "refersTo": "button-icon",
+      "description": "Abre o cierra el inspector de fila.",
+      "html": "<button type=\"button\" class=\"ds-tool\" aria-label=\"Mostrar inspector\" aria-pressed=\"false\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M15 3v18\"/></svg></button>",
+      "css": ".ds-tool { display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--text-muted, #64596f); cursor: pointer; transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease; } .ds-tool[aria-pressed=\"true\"] { color: var(--accent-text, #5b3488); } .ds-tool:hover:not(:disabled) { background: var(--hover, #eee9f4); color: var(--text, #231d2b); } .ds-tool:focus-visible { outline: 2px solid var(--accent-strong, #7448a6); outline-offset: -2px; } .ds-tool:disabled { opacity: .48; cursor: default; } @media (prefers-reduced-motion: reduce) { .ds-tool { transition-duration: .001ms; } }"
+    },
+    {
+      "name": "Búsqueda del explorador",
+      "kind": "input",
+      "refersTo": "search",
+      "description": "Filtra los objetos desde la parte superior del explorador.",
+      "html": "<label class=\"ds-search\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/></svg><input type=\"text\" aria-label=\"Buscar objetos\" placeholder=\"Buscar objetos...\"><kbd>⌘ K</kbd></label>",
+      "css": ".ds-search { display: flex; align-items: center; gap: 7px; width: min(216px, 100%); height: 34px; padding: 0 7px 0 9px; border: 1px solid var(--border-strong, #d3cada); border-radius: 7px; background: var(--surface-deep, #f5f2f8); color: var(--text-muted, #64596f); } .ds-search:focus-within { border-color: var(--accent, #6a4298); } .ds-search input { padding: 0; background: transparent; border: 0; outline: 0; color: var(--text, #231d2b); min-width: 0; width: 100%; height: 100%; font: 12px/1.45 -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-search input::placeholder { color: var(--text-muted, #64596f); } .ds-search kbd { padding: 2px 3px; border: 1px solid var(--border, #dfd9e7); border-radius: 4px; white-space: nowrap; font: 9px/1.3 var(--mono, \"SF Mono\", ui-monospace, Menlo, Monaco, Consolas, monospace); }"
+    },
+    {
+      "name": "Campo de formulario",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Introduce un valor en el perfil de conexión.",
+      "html": "<label class=\"ds-field\">Nombre<input type=\"text\" placeholder=\"Ej. Comercio\"></label>",
+      "css": ".ds-field { display: flex; flex-direction: column; gap: 4px; color: var(--text-secondary, #51485e); font: 600 11px/1.45 -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-field input { min-width: 0; height: 33px; padding: 0 8px; border: 1px solid var(--border-strong, #d3cada); border-radius: 6px; background: var(--input, #faf8fc); color: var(--text, #231d2b); font: 13px/1.45 -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-field input::placeholder { color: var(--text-muted, #64596f); } .ds-field input:focus-visible { outline: 2px solid var(--accent-strong, #7448a6); outline-offset: -2px; }"
+    },
+    {
+      "name": "Objeto del explorador",
+      "kind": "nav",
+      "refersTo": "tree-object-selected",
+      "description": "Ubica la tabla abierta mediante fondo y tipografía.",
+      "html": "<button type=\"button\" class=\"ds-tree\" aria-current=\"true\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3v18M3 9h18\"/><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/></svg><span>orders</span></button>",
+      "css": ".ds-tree { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary, #51485e); font: 12px/1.45 -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; text-align: left; cursor: pointer; } .ds-tree svg { color: var(--text-muted, #64596f); flex: 0 0 auto; } .ds-tree span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .ds-tree:hover { background: var(--hover, #eee9f4); color: var(--text, #231d2b); } .ds-tree[aria-current=\"true\"] { background: var(--selected, #e8def6); color: var(--accent-text, #5b3488); font-weight: 650; } .ds-tree[aria-current=\"true\"] svg { color: var(--accent, #6a4298); } .ds-tree:focus-visible { outline: 2px solid var(--accent-strong, #7448a6); outline-offset: -2px; }"
+    },
+    {
+      "name": "Selector Datos/Estructura",
+      "kind": "nav",
+      "refersTo": "segment",
+      "description": "Cambia entre los datos y la estructura de la tabla.",
+      "html": "<div class=\"ds-segment\"><button type=\"button\" aria-pressed=\"true\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3v18M3 9h18\"/><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/></svg>Datos</button><button type=\"button\" aria-pressed=\"false\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M9 3v18m6-18v18\"/></svg>Estructura</button></div>",
+      "css": ".ds-segment { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--border, #dfd9e7); border-radius: 7px; background: var(--panel, #f1eef5); } .ds-segment button { display: flex; align-items: center; gap: 5px; padding: 4px 8px; border: 0; border-radius: 5px; background: none; color: var(--text-muted, #64596f); font: 11px/1.45 -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; white-space: nowrap; cursor: pointer; } .ds-segment button[aria-pressed=\"true\"] { background: var(--raised, #fff); color: var(--text, #231d2b); } .ds-segment button[aria-pressed=\"true\"] svg { color: var(--accent, #6a4298); } .ds-segment button:hover { color: var(--accent-text, #5b3488); } .ds-segment button:focus-visible { outline: 2px solid var(--accent-strong, #7448a6); outline-offset: -2px; }"
+    },
+    {
+      "name": "Diálogo",
+      "kind": "custom",
+      "refersTo": "dialog",
+      "description": "Eleva el formulario de conexión sobre la ventana.",
+      "html": "<section class=\"ds-dialog\" aria-label=\"Nueva conexión\"><header><strong>Nueva conexión</strong><button type=\"button\" aria-label=\"Cerrar\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m18 6-12 12M6 6l12 12\"/></svg></button></header><div>Configura el perfil de conexión.</div><footer><button type=\"button\">Cancelar</button></footer></section>",
+      "css": ".ds-dialog { max-width: 555px; border-radius: 13px; overflow: hidden; background: var(--raised, #fff); color: var(--text, #231d2b); box-shadow: var(--shadow, 0 18px 58px rgba(34, 20, 45, .16)); font: 13px/1.45 -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-dialog header, .ds-dialog footer { display: flex; align-items: center; padding: 10px 15px; gap: 6px; } .ds-dialog header { justify-content: space-between; border-bottom: 1px solid var(--border, #dfd9e7); } .ds-dialog header strong { font-size: 16px; letter-spacing: -.025em; } .ds-dialog footer { justify-content: flex-end; border-top: 1px solid var(--border, #dfd9e7); } .ds-dialog div { padding: 15px; color: var(--text-secondary, #51485e); } .ds-dialog button { display: inline-grid; place-items: center; height: 30px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--text-secondary, #51485e); font: 570 12px/1.45 -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; cursor: pointer; transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease; } .ds-dialog button:hover { background: var(--hover, #eee9f4); color: var(--text, #231d2b); } .ds-dialog button:focus-visible { outline: 2px solid var(--accent-strong, #7448a6); outline-offset: -2px; } @media (prefers-reduced-motion: reduce) { .ds-dialog button { transition-duration: .001ms; } }"
+    },
+    {
+      "name": "Cuadrícula de datos",
+      "kind": "custom",
+      "refersTo": "grid-row",
+      "description": "Conserva encabezados, divisores, filas alternas y cifras alineadas.",
+      "html": "<div class=\"ds-grid-scroll\" tabindex=\"0\" aria-label=\"Resultados\"><table class=\"ds-grid\"><thead><tr><th scope=\"col\">#</th><th scope=\"col\"><button type=\"button\">order_id <small>text</small></button></th><th scope=\"col\"><button type=\"button\">total <small>numeric</small></button></th></tr></thead><tbody><tr><th scope=\"row\">1</th><td class=\"ds-grid-key\">ORD-10428</td><td class=\"ds-grid-numeric\">128.50</td></tr><tr class=\"ds-grid-selected\"><th scope=\"row\">2</th><td class=\"ds-grid-key\">ORD-10427</td><td class=\"ds-grid-numeric\">74.00</td></tr><tr><th scope=\"row\">3</th><td class=\"ds-grid-key\">ORD-10426</td><td class=\"ds-grid-numeric\">245.90</td></tr></tbody></table></div>",
+      "css": ".ds-grid-scroll { overflow: auto; } .ds-grid { width: 100%; border-spacing: 0; table-layout: fixed; background: var(--surface, #faf9fc); color: var(--text-secondary, #51485e); font: 12px/1.45 -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; font-variant-numeric: tabular-nums; } .ds-grid th, .ds-grid td { padding: 0; border-right: 1px solid var(--border, #dfd9e7); border-bottom: 1px solid var(--border, #dfd9e7); text-align: left; } .ds-grid tr > :last-child { border-right: 0; } .ds-grid thead th { height: 37px; position: sticky; top: 0; background: var(--panel, #f1eef5); color: var(--text, #231d2b); border-bottom-color: var(--border-strong, #d3cada); } .ds-grid tr > th:first-child { width: 46px; text-align: center; font: 11px var(--mono, \"SF Mono\", ui-monospace, Menlo, Monaco, Consolas, monospace); color: var(--text-muted, #64596f); } .ds-grid th button { display: flex; justify-content: space-between; align-items: center; width: 100%; height: 36px; gap: 5px; padding: 0 9px; border: 0; background: none; color: inherit; font: 680 11px/1.45 -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; cursor: pointer; } .ds-grid th small { color: var(--text-muted, #64596f); font: 9px var(--mono, \"SF Mono\", ui-monospace, Menlo, Monaco, Consolas, monospace); } .ds-grid th button:hover { background: var(--hover, #eee9f4); } .ds-grid th button:focus-visible, .ds-grid-scroll:focus-visible { outline: 2px solid var(--accent-strong, #7448a6); outline-offset: -2px; } .ds-grid tbody th, .ds-grid td { height: 34px; } .ds-grid td { padding: 0 10px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; } .ds-grid tbody tr:nth-child(even) { background: var(--surface-deep, #f5f2f8); } .ds-grid tbody tr:hover { background: var(--hover, #eee9f4); } .ds-grid tbody .ds-grid-selected { background: var(--selected, #e8def6); color: var(--text, #231d2b); } .ds-grid td.ds-grid-key { font: 600 11px var(--mono, \"SF Mono\", ui-monospace, Menlo, Monaco, Consolas, monospace); color: var(--accent-text, #5b3488); } .ds-grid td.ds-grid-numeric { font: 11px var(--mono, \"SF Mono\", ui-monospace, Menlo, Monaco, Consolas, monospace); text-align: right; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Mesa de datos en lavanda",
+    "overview": "La cuadrícula es la superficie de trabajo. El explorador, las pestañas y el inspector rodean los datos con controles compactos y separaciones claras. El título identifica la tabla y los metadatos conservan un peso visual discreto.\n\nEl sistema combina capas ciruela desaturadas, tipografía del sistema y lavanda para señalar dónde está el usuario y qué acción tiene prioridad. El tema claro y el oscuro comparten jerarquía, densidad y asignación del color. La pluma geométrica ocupa un lugar fijo junto al nombre de Rowlark.",
+    "keyCharacteristics": [
+      "Explorador a la izquierda y cuadrícula como centro de la ventana.",
+      "Selección lavanda, superficies ciruela y separadores finos.",
+      "Numerales tabulares, claves monoespaciadas y estados con texto."
+    ],
+    "rules": [
+      {
+        "name": "Regla de selección lavanda",
+        "body": "Identifica la fila o el objeto activo con relleno tonal. Usa la línea de acento para la pestaña activa y el contorno para el foco de teclado.",
+        "section": "colors"
+      },
+      {
+        "name": "Regla de profundidad modal",
+        "body": "Reserva la sombra difusa exterior para el diálogo. En explorador, cuadrícula y menús, delimita cada región con tono o borde.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Usa el lavanda para selección, foco y acciones principales.",
+      "Mantén la alineación de cifras entre filas y conserva el tipo junto al nombre de columna.",
+      "Acompaña los colores de estado con texto visible."
+    ],
+    "donts": [
+      "Evita sombras o tarjetas entre la cuadrícula y sus controles.",
+      "Evita expandir las filas para mostrar valores largos. Muéstralos completos en el inspector."
+    ]
+  }
+}

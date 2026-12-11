@@ -1,0 +1,908 @@
+use std::{
+    process::Stdio,
+    time::{Duration, Instant},
+};
+
+use async_trait::async_trait;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use futures_util::TryStreamExt;
+use serde_json::{json, Value};
+use sqlx::{
+    mysql::{MySqlConnectOptions, MySqlPoolOptions, MySqlRow, MySqlSslMode},
+    postgres::{PgConnectOptions, PgPoolOptions, PgRow, PgSslMode},
+    Column as _, ConnectOptions, Either, Executor, MySqlPool, PgPool, Row, TypeInfo, ValueRef,
+};
+use tokio::{
+    net::TcpStream,
+    process::{Child, Command},
+};
+
+use super::super::domain::*;
+
+enum Pool {
+    Postgres(PgPool),
+    Mysql(MySqlPool),
+}
+
+pub struct Sql {
+    pool: Pool,
+    _tunnel: Option<Child>,
+}
+
+fn sql_error(error: sqlx::Error) -> Failure {
+    if let Some(db) = error.as_database_error() {
+        let code = db.code();
+        let kind = match code.as_deref() {
+            Some("57014" | "1317" | "70100") => "cancelled",
+            Some("28P01" | "28000" | "1045") => "auth",
+            Some("42501" | "42000") if db.message().to_lowercase().contains("denied") => {
+                "permission"
+            }
+            Some("42501") => "permission",
+            _ => "sql",
+        };
+        return Failure::new(kind, db.message());
+    }
+    Failure::new("network", error.to_string())
+}
+
+impl Sql {
+    pub async fn connect(profile: &Profile, password: &str) -> Result<Self> {
+        let (host, port, tunnel) = match &profile.ssh {
+            Some(config) => {
+                if profile.tls == Tls::Verified {
+                    return Err(Failure::new("validation", "Set TLS to Required for this tunnel, or connect directly to verify the server identity."));
+                }
+                let (port, child) = tunnel(profile, config).await?;
+                ("127.0.0.1", port, Some(child))
+            }
+            None => (profile.host.as_str(), profile.port, None),
+        };
+        let timeout = Duration::from_secs(8);
+        let pool = match profile.engine {
+            Engine::Postgres => {
+                let mut options = PgConnectOptions::new()
+                    .host(host)
+                    .port(port)
+                    .database(&profile.database)
+                    .username(&profile.user)
+                    .password(password)
+                    .application_name("Rowlark")
+                    .ssl_mode(match profile.tls {
+                        Tls::Disabled => PgSslMode::Disable,
+                        Tls::Preferred => PgSslMode::Prefer,
+                        Tls::Required => PgSslMode::Require,
+                        Tls::Verified => PgSslMode::VerifyFull,
+                    })
+                    .disable_statement_logging();
+                if !profile.ca_file.is_empty() {
+                    options = options.ssl_root_cert(&profile.ca_file);
+                }
+                Pool::Postgres(
+                    PgPoolOptions::new()
+                        .max_connections(8)
+                        .acquire_timeout(timeout)
+                        .connect_with(options)
+                        .await
+                        .map_err(sql_error)?,
+                )
+            }
+            Engine::Mysql => {
+                let mut options = MySqlConnectOptions::new()
+                    .host(host)
+                    .port(port)
+                    .username(&profile.user)
+                    .password(password)
+                    .ssl_mode(match profile.tls {
+                        Tls::Disabled => MySqlSslMode::Disabled,
+                        Tls::Preferred => MySqlSslMode::Preferred,
+                        Tls::Required => MySqlSslMode::Required,
+                        Tls::Verified => MySqlSslMode::VerifyIdentity,
+                    })
+                    .disable_statement_logging();
+                if !profile.database.is_empty() {
+                    options = options.database(&profile.database);
+                }
+                if !profile.ca_file.is_empty() {
+                    options = options.ssl_ca(&profile.ca_file);
+                }
+                Pool::Mysql(
+                    MySqlPoolOptions::new()
+                        .max_connections(8)
+                        .acquire_timeout(timeout)
+                        .connect_with(options)
+                        .await
+                        .map_err(sql_error)?,
+                )
+            }
+            Engine::Bigquery => unreachable!(),
+        };
+        Ok(Self {
+            pool,
+            _tunnel: tunnel,
+        })
+    }
+
+    fn engine(&self) -> Engine {
+        match self.pool {
+            Pool::Postgres(_) => Engine::Postgres,
+            Pool::Mysql(_) => Engine::Mysql,
+        }
+    }
+}
+
+async fn tunnel(profile: &Profile, config: &Ssh) -> Result<(u16, Child)> {
+    if [&profile.host, &config.host]
+        .iter()
+        .any(|host| host.contains(['\n', '\r', ',', ' ', '[', ']']))
+        || config.user.contains(['\n', '\r', '@', ' '])
+    {
+        return Err(Failure::new(
+            "validation",
+            "Invalid SSH destination or database host.",
+        ));
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")
+        .map_err(|error| Failure::new("ssh", error.to_string()))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| Failure::new("ssh", error.to_string()))?
+        .port();
+    drop(listener);
+    let remote_host = if profile.host.contains(':') {
+        format!("[{}]", profile.host)
+    } else {
+        profile.host.clone()
+    };
+    let mut command = Command::new("/usr/bin/ssh");
+    command.args([
+        "-N",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ExitOnForwardFailure=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "ConnectTimeout=6",
+        "-o",
+        "ServerAliveInterval=30",
+        "-p",
+        &config.port.to_string(),
+        "-l",
+        &config.user,
+        "-L",
+        &format!("127.0.0.1:{port}:{remote_host}:{}", profile.port),
+    ]);
+    if !config.identity_file.is_empty() {
+        command.args(["-i", &config.identity_file]);
+    }
+    let mut child = command
+        .args(["--", &config.host])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| Failure::new("ssh", error.to_string()))?;
+    for _ in 0..70 {
+        if child
+            .try_wait()
+            .map_err(|error| Failure::new("ssh", error.to_string()))?
+            .is_some()
+        {
+            let output = child
+                .wait_with_output()
+                .await
+                .map_err(|error| Failure::new("ssh", error.to_string()))?;
+            return Err(Failure::new(
+                "ssh",
+                format!(
+                    "Could not open the SSH tunnel. {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ),
+            ));
+        }
+        if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+            return Ok((port, child));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Err(Failure::new(
+        "ssh",
+        "The SSH tunnel timed out. Check the host, SSH agent, and known_hosts.",
+    ))
+}
+
+fn quote(engine: Engine, identifier: &str) -> String {
+    let delimiter = if engine == Engine::Mysql { '`' } else { '"' };
+    format!(
+        "{delimiter}{}{delimiter}",
+        identifier.replace(delimiter, &format!("{delimiter}{delimiter}"))
+    )
+}
+
+fn browse_statement(
+    engine: Engine,
+    object: &Object,
+    options: &Browse,
+    columns: &[Column],
+) -> Result<String> {
+    let table = format!(
+        "{}.{}",
+        quote(engine, &object.namespace),
+        quote(engine, &object.name)
+    );
+    let checked = |name: &str| {
+        columns
+            .iter()
+            .find(|column| column.name == name)
+            .map(|column| format!("source.{}", quote(engine, &column.name)))
+            .ok_or_else(|| Failure::new("validation", "The column no longer exists."))
+    };
+    let filter = match (&options.filter_column, &options.filter_value) {
+        (Some(name), Some(_)) => {
+            let name = checked(name)?;
+            if engine == Engine::Mysql {
+                format!(" WHERE LOCATE(LOWER(?), LOWER(CAST({name} AS CHAR))) > 0")
+            } else {
+                format!(" WHERE strpos(lower(CAST({name} AS TEXT)), lower($1)) > 0")
+            }
+        }
+        _ => String::new(),
+    };
+    let mut order = Vec::new();
+    if let Some(name) = options.sort.as_deref() {
+        order.push(format!(
+            "{} {}",
+            checked(name)?,
+            if options.descending { "DESC" } else { "ASC" }
+        ));
+    }
+    for column in columns
+        .iter()
+        .filter(|column| column.primary && Some(&column.name) != options.sort.as_ref())
+    {
+        order.push(format!("source.{}", quote(engine, &column.name)));
+    }
+    let order = if order.is_empty() {
+        String::new()
+    } else {
+        format!(" ORDER BY {}", order.join(", "))
+    };
+    let projection = if engine == Engine::Postgres {
+        columns
+            .iter()
+            .map(|column| {
+                let name = quote(engine, &column.name);
+                if pg_native_value(&column.data_type) {
+                    format!("source.{name}")
+                } else {
+                    format!("source.{name}::text AS {name}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    } else {
+        "*".into()
+    };
+    Ok(format!(
+        "SELECT {projection} FROM {table} AS source{filter}{order} LIMIT {} OFFSET {}",
+        PAGE_SIZE + 1,
+        options.offset
+    ))
+}
+
+fn pg_native_value(data_type: &str) -> bool {
+    if data_type.ends_with("[]") {
+        return false;
+    }
+    let kind = data_type.split('(').next().unwrap_or(data_type);
+    matches!(
+        kind,
+        "boolean"
+            | "smallint"
+            | "integer"
+            | "bigint"
+            | "real"
+            | "double precision"
+            | "numeric"
+            | "character"
+            | "character varying"
+            | "text"
+            | "json"
+            | "jsonb"
+            | "uuid"
+            | "date"
+            | "time without time zone"
+            | "timestamp without time zone"
+            | "timestamp with time zone"
+            | "bytea"
+    )
+}
+
+fn column(name: &str, data_type: &str) -> Column {
+    Column {
+        name: name.into(),
+        data_type: data_type.into(),
+        nullable: true,
+        primary: false,
+        description: None,
+    }
+}
+
+fn pg_value(row: &PgRow, index: usize) -> Value {
+    if row.try_get_raw(index).is_ok_and(|value| value.is_null()) {
+        return Value::Null;
+    }
+    let kind = row.columns()[index].type_info().name();
+    macro_rules! read {
+        ($kind:ty) => {
+            row.try_get::<$kind, _>(index)
+                .ok()
+                .map(|value| json!(value))
+        };
+    }
+    macro_rules! text {
+        ($kind:ty) => {
+            row.try_get::<$kind, _>(index)
+                .ok()
+                .map(|value| json!(value.to_string()))
+        };
+    }
+    let value = match kind {
+        "BOOL" => read!(bool),
+        "INT2" => read!(i16),
+        "INT4" => read!(i32),
+        "INT8" => text!(i64),
+        "FLOAT4" => read!(f32),
+        "FLOAT8" => read!(f64),
+        "NUMERIC" => text!(sqlx::types::BigDecimal),
+        "UUID" => text!(uuid::Uuid),
+        "DATE" => text!(chrono::NaiveDate),
+        "TIME" => text!(chrono::NaiveTime),
+        "TIMESTAMP" => text!(chrono::NaiveDateTime),
+        "TIMESTAMPTZ" => text!(chrono::DateTime<chrono::Utc>),
+        "JSON" | "JSONB" => read!(Value),
+        "BYTEA" => row
+            .try_get::<Vec<u8>, _>(index)
+            .ok()
+            .map(|bytes| json!(STANDARD.encode(bytes))),
+        _ => None,
+    };
+    value
+        .or_else(|| {
+            row.try_get_unchecked::<String, _>(index)
+                .ok()
+                .map(Value::String)
+        })
+        .unwrap_or_else(|| json!(format!("[{kind}]")))
+}
+
+fn mysql_value(row: &MySqlRow, index: usize) -> Value {
+    if row.try_get_raw(index).is_ok_and(|value| value.is_null()) {
+        return Value::Null;
+    }
+    let kind = row.columns()[index].type_info().name();
+    macro_rules! text {
+        ($kind:ty) => {
+            row.try_get::<$kind, _>(index)
+                .ok()
+                .map(|value| json!(value.to_string()))
+        };
+    }
+    macro_rules! read {
+        ($kind:ty) => {
+            row.try_get::<$kind, _>(index)
+                .ok()
+                .map(|value| json!(value))
+        };
+    }
+    let value = match kind {
+        "BOOLEAN" => read!(bool),
+        "TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" => read!(i32),
+        "TINYINT UNSIGNED" | "SMALLINT UNSIGNED" | "MEDIUMINT UNSIGNED" | "INT UNSIGNED" => {
+            read!(u32)
+        }
+        "BIGINT" => text!(i64),
+        "BIGINT UNSIGNED" => text!(u64),
+        "FLOAT" => read!(f32),
+        "DOUBLE" => read!(f64),
+        "DECIMAL" => text!(sqlx::types::BigDecimal),
+        "DATE" => text!(chrono::NaiveDate),
+        "TIME" => text!(sqlx::mysql::types::MySqlTime),
+        "DATETIME" => text!(chrono::NaiveDateTime),
+        "TIMESTAMP" => text!(chrono::DateTime<chrono::Utc>),
+        "JSON" => read!(Value),
+        _ => None,
+    };
+    value
+        .or_else(|| {
+            row.try_get_unchecked::<String, _>(index)
+                .ok()
+                .map(Value::String)
+        })
+        .or_else(|| {
+            row.try_get_unchecked::<Vec<u8>, _>(index)
+                .ok()
+                .map(|bytes| json!(STANDARD.encode(bytes)))
+        })
+        .unwrap_or_else(|| json!(format!("[{kind}]")))
+}
+
+#[async_trait]
+impl Connector for Sql {
+    async fn namespaces(&self) -> Result<Vec<Namespace>> {
+        let names = match &self.pool {
+            Pool::Postgres(pool) => sqlx::query_scalar("SELECT schema_name::text FROM information_schema.schemata WHERE schema_name NOT IN ('pg_catalog', 'information_schema') AND left(schema_name, 3) <> 'pg_' ORDER BY schema_name").fetch_all(pool).await,
+            Pool::Mysql(pool) => sqlx::query("SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys') ORDER BY SCHEMA_NAME").try_map(|row: MySqlRow| row.try_get_unchecked(0)).fetch_all(pool).await,
+        }.map_err(sql_error)?;
+        Ok(names
+            .into_iter()
+            .map(|name| Namespace {
+                name,
+                location: None,
+            })
+            .collect())
+    }
+
+    async fn objects(&self, namespace: &Namespace) -> Result<Vec<Object>> {
+        let objects: Vec<(String, String)> = match &self.pool {
+            Pool::Postgres(pool) => sqlx::query_as("SELECT c.relname::text, CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' ELSE 'table' END FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relkind IN ('r','p','v','m','f') ORDER BY c.relname").bind(&namespace.name).fetch_all(pool).await,
+            Pool::Mysql(pool) => sqlx::query("SELECT TABLE_NAME, CASE WHEN TABLE_TYPE='VIEW' THEN 'view' ELSE 'table' END FROM information_schema.TABLES WHERE TABLE_SCHEMA=? ORDER BY TABLE_NAME").bind(&namespace.name).try_map(|row: MySqlRow| Ok((row.try_get_unchecked(0)?, row.try_get_unchecked(1)?))).fetch_all(pool).await,
+        }.map_err(sql_error)?;
+        Ok(objects
+            .into_iter()
+            .map(|(name, kind)| Object {
+                namespace: namespace.name.clone(),
+                name,
+                kind,
+                location: None,
+            })
+            .collect())
+    }
+
+    async fn structure(&self, object: &Object) -> Result<Structure> {
+        type Metadata = (String, String, bool, bool, Option<String>);
+        let (metadata, indexes): (Vec<Metadata>, Vec<String>) = match &self.pool {
+            Pool::Postgres(pool) => (
+                sqlx::query_as("SELECT a.attname::text, pg_catalog.format_type(a.atttypid,a.atttypmod), NOT a.attnotnull, EXISTS (SELECT 1 FROM pg_catalog.pg_constraint pk WHERE pk.conrelid=c.oid AND pk.contype='p' AND a.attnum=ANY(pk.conkey)), col_description(c.oid,a.attnum) FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid=a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relname=$2 AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum").bind(&object.namespace).bind(&object.name).fetch_all(pool).await.map_err(sql_error)?,
+                sqlx::query_scalar("SELECT indexdef FROM pg_catalog.pg_indexes WHERE schemaname=$1 AND tablename=$2 ORDER BY indexname").bind(&object.namespace).bind(&object.name).fetch_all(pool).await.map_err(sql_error)?,
+            ),
+            Pool::Mysql(pool) => (
+                sqlx::query("SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE='YES', COLUMN_KEY='PRI', NULLIF(COLUMN_COMMENT,'') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION").bind(&object.namespace).bind(&object.name).try_map(|row: MySqlRow| Ok((row.try_get_unchecked(0)?, row.try_get_unchecked(1)?, row.try_get(2)?, row.try_get(3)?, row.try_get_unchecked(4)?))).fetch_all(pool).await.map_err(sql_error)?,
+                sqlx::query("SELECT CONCAT(INDEX_NAME, ' (', GROUP_CONCAT(COALESCE(COLUMN_NAME, '?') ORDER BY SEQ_IN_INDEX SEPARATOR ', '), ')') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? GROUP BY INDEX_NAME ORDER BY INDEX_NAME").bind(&object.namespace).bind(&object.name).try_map(|row: MySqlRow| row.try_get_unchecked(0)).fetch_all(pool).await.map_err(sql_error)?,
+            ),
+        };
+        if metadata.is_empty() {
+            return Err(Failure::new(
+                "notFound",
+                "The table is missing or your account cannot view its columns.",
+            ));
+        }
+        let columns = metadata
+            .into_iter()
+            .map(|(name, data_type, nullable, primary, description)| Column {
+                name,
+                data_type,
+                nullable,
+                primary,
+                description,
+            })
+            .collect();
+        Ok(Structure {
+            columns,
+            indexes,
+            description: None,
+        })
+    }
+
+    async fn browse(&self, object: &Object, options: Browse) -> Result<Page> {
+        let start = Instant::now();
+        let columns = self.structure(object).await?.columns;
+        let sql = browse_statement(self.engine(), object, &options, &columns)?;
+        let filter = options.filter_column.and(options.filter_value);
+        let mut rows: Vec<_> = match &self.pool {
+            Pool::Postgres(pool) => {
+                let mut query = sqlx::query(&sql);
+                if let Some(value) = filter {
+                    query = query.bind(value);
+                }
+                query
+                    .fetch_all(pool)
+                    .await
+                    .map_err(sql_error)?
+                    .iter()
+                    .map(|row| (0..row.len()).map(|index| pg_value(row, index)).collect())
+                    .collect()
+            }
+            Pool::Mysql(pool) => {
+                let mut query = sqlx::query(&sql);
+                if let Some(value) = filter {
+                    query = query.bind(value);
+                }
+                query
+                    .fetch_all(pool)
+                    .await
+                    .map_err(sql_error)?
+                    .iter()
+                    .map(|row| {
+                        (0..row.len())
+                            .map(|index| mysql_value(row, index))
+                            .collect()
+                    })
+                    .collect()
+            }
+        };
+        let has_more = rows.len() > PAGE_SIZE;
+        rows.truncate(PAGE_SIZE);
+        Ok(Page {
+            columns,
+            rows,
+            has_more,
+            elapsed_ms: start.elapsed().as_millis() as u64,
+            ..Page::default()
+        })
+    }
+
+    async fn query(
+        &self,
+        sql: &str,
+        _location: Option<&str>,
+        operation: &Operation,
+    ) -> Result<Page> {
+        let start = Instant::now();
+        async fn collect_pg(pool: &PgPool, sql: &str, operation: &Operation) -> Result<Page> {
+            let mut conn = pool.acquire().await.map_err(sql_error)?;
+            conn.close_on_drop();
+            let pid = sqlx::query_scalar("SELECT pg_backend_pid()")
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(sql_error)?;
+            *operation.target.lock().await = Some(CancelTarget::Postgres(pid));
+            let result = async {
+                let mut stream = sqlx::raw_sql(sql).fetch_many(&mut *conn);
+                let mut result = Page::default();
+                let mut next_set = false;
+                while let Some(item) = stream.try_next().await.map_err(sql_error)? {
+                    match item {
+                        Either::Left(count) => {
+                            result.affected =
+                                Some(result.affected.unwrap_or(0) + count.rows_affected());
+                            next_set = true;
+                        }
+                        Either::Right(row) => {
+                            if next_set {
+                                result.columns.clear();
+                                result.rows.clear();
+                                result.has_more = false;
+                                next_set = false;
+                            }
+                            if result.columns.is_empty() {
+                                result.columns = row
+                                    .columns()
+                                    .iter()
+                                    .map(|field| column(field.name(), field.type_info().name()))
+                                    .collect();
+                            }
+                            if result.rows.len() < QUERY_LIMIT {
+                                result.rows.push(
+                                    (0..row.len()).map(|index| pg_value(&row, index)).collect(),
+                                );
+                            } else {
+                                result.has_more = true;
+                            }
+                        }
+                    }
+                }
+                Ok::<Page, Failure>(result)
+            }
+            .await;
+            *operation.target.lock().await = None;
+            let mut output = result?;
+            if output.columns.is_empty()
+                && sql.trim_start().to_ascii_uppercase().starts_with("SELECT")
+            {
+                if let Ok(metadata) = conn.describe(sql).await {
+                    output.columns = metadata
+                        .columns()
+                        .iter()
+                        .map(|field| column(field.name(), field.type_info().name()))
+                        .collect();
+                }
+            }
+            Ok(output)
+        }
+        async fn collect_mysql(pool: &MySqlPool, sql: &str, operation: &Operation) -> Result<Page> {
+            let mut conn = pool.acquire().await.map_err(sql_error)?;
+            conn.close_on_drop();
+            let pid = sqlx::query_scalar("SELECT CONNECTION_ID()")
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(sql_error)?;
+            *operation.target.lock().await = Some(CancelTarget::Mysql(pid));
+            let result = async {
+                let mut stream = sqlx::raw_sql(sql).fetch_many(&mut *conn);
+                let mut result = Page::default();
+                let mut next_set = false;
+                while let Some(item) = stream.try_next().await.map_err(sql_error)? {
+                    match item {
+                        Either::Left(count) => {
+                            result.affected =
+                                Some(result.affected.unwrap_or(0) + count.rows_affected());
+                            next_set = true;
+                        }
+                        Either::Right(row) => {
+                            if next_set {
+                                result.columns.clear();
+                                result.rows.clear();
+                                result.has_more = false;
+                                next_set = false;
+                            }
+                            if result.columns.is_empty() {
+                                result.columns = row
+                                    .columns()
+                                    .iter()
+                                    .map(|field| column(field.name(), field.type_info().name()))
+                                    .collect();
+                            }
+                            if result.rows.len() < QUERY_LIMIT {
+                                result.rows.push(
+                                    (0..row.len())
+                                        .map(|index| mysql_value(&row, index))
+                                        .collect(),
+                                );
+                            } else {
+                                result.has_more = true;
+                            }
+                        }
+                    }
+                }
+                Ok::<Page, Failure>(result)
+            }
+            .await;
+            *operation.target.lock().await = None;
+            let mut output = result?;
+            if output.columns.is_empty()
+                && sql.trim_start().to_ascii_uppercase().starts_with("SELECT")
+            {
+                if let Ok(metadata) = conn.describe(sql).await {
+                    output.columns = metadata
+                        .columns()
+                        .iter()
+                        .map(|field| column(field.name(), field.type_info().name()))
+                        .collect();
+                }
+            }
+            Ok(output)
+        }
+        let mut data = match &self.pool {
+            Pool::Postgres(pool) => collect_pg(pool, sql, operation).await?,
+            Pool::Mysql(pool) => collect_mysql(pool, sql, operation).await?,
+        };
+        data.elapsed_ms = start.elapsed().as_millis() as u64;
+        Ok(data)
+    }
+
+    async fn cancel(&self, target: &CancelTarget) -> Result<()> {
+        match (&self.pool, target) {
+            (Pool::Postgres(pool), CancelTarget::Postgres(pid)) => {
+                let mut control =
+                    tokio::time::timeout(Duration::from_secs(8), pool.connect_options().connect())
+                        .await
+                        .map_err(|_| {
+                            Failure::new(
+                                "network",
+                                "Could not open a connection to cancel the query.",
+                            )
+                        })?
+                        .map_err(sql_error)?;
+                let cancelled: bool = sqlx::query_scalar("SELECT pg_cancel_backend($1)")
+                    .bind(*pid)
+                    .fetch_one(&mut control)
+                    .await
+                    .map_err(sql_error)?;
+                if !cancelled {
+                    return Err(Failure::new(
+                        "cancel",
+                        "The server could not cancel the query.",
+                    ));
+                }
+            }
+            (Pool::Mysql(pool), CancelTarget::Mysql(pid)) => {
+                let mut control =
+                    tokio::time::timeout(Duration::from_secs(8), pool.connect_options().connect())
+                        .await
+                        .map_err(|_| {
+                            Failure::new(
+                                "network",
+                                "Could not open a connection to cancel the query.",
+                            )
+                        })?
+                        .map_err(sql_error)?;
+                let statement = format!("KILL QUERY {pid}");
+                control
+                    .execute(statement.as_str())
+                    .await
+                    .map_err(sql_error)?;
+            }
+            _ => return Err(Failure::new("cancel", "The query has already ended.")),
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn profile(engine: Engine, port: u16) -> Profile {
+        Profile {
+            id: uuid::Uuid::nil().to_string(),
+            name: "Rowlark integration".into(),
+            engine,
+            environment: "local".into(),
+            favorite: false,
+            host: "127.0.0.1".into(),
+            port,
+            database: "rowlark".into(),
+            user: if engine == Engine::Postgres {
+                "postgres"
+            } else {
+                "root"
+            }
+            .into(),
+            tls: if engine == Engine::Mysql {
+                Tls::Required
+            } else {
+                Tls::Disabled
+            },
+            ca_file: String::new(),
+            ssh: None,
+            project: String::new(),
+            billing_project: String::new(),
+            location: String::new(),
+            max_bytes_billed: String::new(),
+        }
+    }
+
+    async fn exercise(engine: Engine, port_env: &str, cancel_sql: &'static str) {
+        let port = std::env::var(port_env)
+            .expect("fixture port")
+            .parse()
+            .expect("valid port");
+        let target = profile(engine, port);
+        let connection = Arc::new(Sql::connect(&target, "rowlark-test").await.unwrap());
+        let schema = if engine == Engine::Postgres {
+            "public"
+        } else {
+            "rowlark"
+        };
+        let namespace = connection
+            .namespaces()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|namespace| namespace.name == schema)
+            .expect("fixture namespace");
+        let run = Operation::default();
+        for source in [
+            "CREATE TABLE IF NOT EXISTS smoke_rows (id BIGINT PRIMARY KEY, label VARCHAR(100), amount DECIMAL(20,4), flag BOOLEAN, payload JSON)",
+            "DELETE FROM smoke_rows",
+            r#"INSERT INTO smoke_rows VALUES (9223372036854775807, 'Marina', 44.8877, TRUE, '{"active":true}'), (14, NULL, 0.0000, FALSE, NULL)"#,
+        ] {
+            connection.query(source, None, &run).await.unwrap();
+        }
+        let object = connection
+            .objects(&namespace)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|table| table.name == "smoke_rows")
+            .unwrap();
+        let data = connection.structure(&object).await.unwrap();
+        assert_eq!(data.columns.len(), 5);
+        assert!(data.columns[0].primary);
+        assert!(!data.indexes.is_empty());
+        let page = connection
+            .browse(
+                &object,
+                Browse {
+                    filter_column: Some("label".into()),
+                    filter_value: Some("mar".into()),
+                    ..Browse::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.rows.len(), 1);
+        assert_eq!(page.rows[0][0], "9223372036854775807");
+        assert_eq!(page.rows[0][2], "44.8877");
+        assert_eq!(page.rows[0][4], json!({"active": true}));
+        assert_eq!(
+            connection
+                .query("SELECT COUNT(*) AS items FROM smoke_rows", None, &run)
+                .await
+                .unwrap()
+                .rows[0][0],
+            "2"
+        );
+        assert_eq!(
+            connection
+                .query("SELECT label FROM smoke_rows WHERE id=14", None, &run)
+                .await
+                .unwrap()
+                .rows[0][0],
+            Value::Null
+        );
+        let last = connection
+            .query(
+                "SELECT 1 AS first; SELECT 2 AS second, 3 AS third",
+                None,
+                &run,
+            )
+            .await
+            .unwrap();
+        assert_eq!(last.columns[0].name, "second");
+        assert_eq!(last.rows.len(), 1);
+        assert_eq!(last.rows[0].len(), 2);
+
+        let empty = connection
+            .query("SELECT label FROM smoke_rows WHERE id=99", None, &run)
+            .await
+            .unwrap();
+        assert_eq!(empty.columns[0].name, "label");
+
+        let operation = Arc::new(Operation::default());
+        let query = tokio::spawn({
+            let session = connection.clone();
+            let operation = operation.clone();
+            async move { session.query(cancel_sql, None, &operation).await }
+        });
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while operation.target.lock().await.is_none() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("cancellable");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        {
+            let target = operation.target.lock().await;
+            connection.cancel(target.as_ref().unwrap()).await.unwrap();
+        }
+        let result = tokio::time::timeout(Duration::from_secs(3), query)
+            .await
+            .unwrap()
+            .unwrap();
+        match result {
+            Err(error) => assert_eq!(error.code, "cancelled", "{error:?}"),
+            Ok(page) if engine == Engine::Mysql => assert_eq!(page.rows, vec![vec![json!("1")]]),
+            Ok(_) => panic!("PostgreSQL query continued after cancellation"),
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL fixture"]
+    async fn live_postgres() {
+        exercise(
+            Engine::Postgres,
+            "ROWLARK_TEST_POSTGRES_PORT",
+            "SELECT pg_sleep(15)",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated MySQL fixture"]
+    async fn live_mysql() {
+        exercise(
+            Engine::Mysql,
+            "ROWLARK_TEST_MYSQL_PORT",
+            "SELECT SLEEP(15) AS interrupted",
+        )
+        .await;
+    }
+}
