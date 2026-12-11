@@ -301,7 +301,8 @@ export function App() {
                     document.getElementById(tabDomId(next.id))?.focus();
                   }
                 }}><Icon size={15} /><span>{tabLabel(tab)}</span></button>
-              <Tool label={busyTabs[tab.id] ? 'Query running' : `Close ${tabLabel(tab)}`} disabled={!!busyTabs[tab.id]} onClick={() => closeTab(tab.id)}>
+              <Tool label={busyTabs[tab.id] ? tab.kind === 'table' ? 'Saving row change' : 'Query running' : `Close ${tabLabel(tab)}`}
+                disabled={!!busyTabs[tab.id]} onClick={() => closeTab(tab.id)}>
                 {busyTabs[tab.id] ? <LoaderCircle size={12} className="spin" /> : <X size={13} />}
               </Tool>
             </div>;
@@ -320,12 +321,13 @@ export function App() {
           const profile = profiles.find(profile => profile.id === tab.connectionId);
           if (!profile) return null;
           const online = connections[tab.connectionId]?.phase === 'online';
+          const onBusy = (busy: boolean) => setBusyTabs(current => ({ ...current, [tab.id]: busy }));
           if (tab.kind === 'table') return <TablePane key={tab.id} tab={tab} active={activeId === tab.id} online={online}
-            profile={profile} onConnect={() => void connect(tab.connectionId)} onQuery={object => openQuery(profile, object)} notify={notify} />;
+            profile={profile} onConnect={() => void connect(tab.connectionId)} onQuery={object => openQuery(profile, object)} notify={notify} onBusy={onBusy} />;
           return <Suspense key={tab.id} fallback={activeId === tab.id ? <div className="grid-loading"><LoaderCircle size={16} className="spin" /> Opening editor…</div> : null}><QueryPane tab={tab} active={activeId === tab.id} online={online} profile={profile} dark={dark} schema={schema[profile.id] ?? {}}
             onChange={sql => writeQuery(tab, { sql })} onLocation={location => writeQuery(tab, { location })}
             onSave={() => { setSavingTitle(tab.title === 'SQL query' ? '' : tab.title); setDialog({ kind: 'saveQuery', tab }); }}
-            onConnect={() => void connect(profile.id)} notify={notify} onBusy={busy => setBusyTabs(current => ({ ...current, [tab.id]: busy }))}
+            onConnect={() => void connect(profile.id)} notify={notify} onBusy={onBusy}
             onRun={sql => {
               if (historyEnabled) setHistory(current => [{ id: makeId(), connectionId: profile.id, title: tab.title, sql, date: Date.now() }, ...current].slice(0, 100));
             }} /></Suspense>;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Braces, Copy, Download, Hash, KeyRound, ListFilter, PanelRight, Rows3, Table2, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Braces, Copy, Download, Hash, KeyRound, ListFilter, PanelRight, Pencil, Rows3, Table2, X } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import { displayCell, nextPageOffset, type Value } from '../data';
 import type { Column, Page } from '../model';
@@ -13,8 +13,9 @@ function cellValue(value: Value | undefined) {
   return displayCell(value);
 }
 
-export function Inspector({ columns, row, rowNumber, onClose, notify }: {
+export function Inspector({ columns, row, rowNumber, onClose, notify, canEdit, onEdit }: {
   columns: Column[]; row?: Value[]; rowNumber?: number; onClose: () => void; notify: (message: string) => void;
+  canEdit?: (column: string) => boolean; onEdit?: (column: string) => void;
 }) {
   const [copied, setCopied] = useState<number>();
   const [error, setError] = useState('');
@@ -32,7 +33,9 @@ export function Inspector({ columns, row, rowNumber, onClose, notify }: {
       <dl className="inspector-fields">{columns.map((column, index) => {
         const value = row[index];
         return <div key={index} className="inspect-field">
-          <dt><span>{column.name}</span><small>{column.type}</small><Tool label={`Copy ${column.name}`} onClick={() => void copy(value, index)}><Copy size={13} /></Tool></dt>
+          <dt><span>{column.name}</span><small>{column.type}</small>
+            {canEdit?.(column.name) && <Tool label={`Edit ${column.name}`} onClick={() => onEdit?.(column.name)}><Pencil size={13} /></Tool>}
+            <Tool label={`Copy ${column.name}`} onClick={() => void copy(value, index)}><Copy size={13} /></Tool></dt>
           <dd className={value == null ? 'null-value' : ''}>
             {typeof value === 'object' && value !== null ? <pre>{JSON.stringify(value, null, 2)}</pre> : displayCell(value)}
             {copied === index && <span className="sr-only">Copied</span>}
@@ -46,6 +49,9 @@ export function Inspector({ columns, row, rowNumber, onClose, notify }: {
 type GridProps = {
   page: Page; offset: number; selected: number | null; onSelect: (index: number) => void;
   sorted?: string; descending?: boolean; onSort?: (column: string) => void;
+  sortDisabled?: boolean; canEdit?: (row: number, column: string) => boolean;
+  onEdit?: (row: number, column: string) => void;
+  editing?: { row: number; column: string };
 };
 
 function columnWidth(column: Column) {
@@ -56,7 +62,7 @@ function columnWidth(column: Column) {
   return 132;
 }
 
-export function Grid({ page, offset, selected, onSelect, sorted, descending, onSort }: GridProps) {
+export function Grid({ page, offset, selected, onSelect, sorted, descending, onSort, sortDisabled, canEdit, onEdit, editing }: GridProps) {
   if (!page.columns.length) return <Empty icon={<Rows3 size={22} />} title={page.affected != null ? 'Statement completed' : 'No results'}
     description={page.affected == null ? undefined : `${page.affected.toLocaleString('en-US')} ${page.affected === 1 ? 'row' : 'rows'} affected`} />;
   return <div className="grid-scroll" tabIndex={0} aria-label="Results">
@@ -67,7 +73,7 @@ export function Grid({ page, offset, selected, onSelect, sorted, descending, onS
       <thead><tr><th className="row-index" scope="col" aria-label="Row number"><Hash size={12} /></th>
         {page.columns.map((column, index) =>
           <th key={index} scope="col" aria-sort={sorted === column.name ? descending ? 'descending' : 'ascending' : undefined}>
-            {onSort ? <button className="column-heading" onClick={() => onSort(column.name)} title={`Sort by ${column.name}`}>
+            {onSort ? <button className="column-heading" disabled={sortDisabled} onClick={() => onSort(column.name)} title={`Sort by ${column.name}`}>
               {column.primary && <KeyRound size={12} className="column-key" />}
               <span>{column.name}</span><small>{column.type}</small>
               {sorted === column.name && (descending ? <ArrowDown size={13} /> : <ArrowUp size={13} />)}
@@ -87,9 +93,15 @@ export function Grid({ page, offset, selected, onSelect, sorted, descending, onS
               const sibling = next > index ? row?.nextElementSibling : row?.previousElementSibling;
               sibling?.querySelector('button')?.focus();
             }}>{offset + index + 1}</button></th>
-          {page.columns.map((column, field) => <td key={field}
-            className={`${column.primary ? 'key-cell ' : ''}${numeric.test(column.type) ? 'number' : ''}`}
-            title={displayCell(row[field])}>{cellValue(row[field])}</td>)}
+          {page.columns.map((column, field) => {
+            const editable = canEdit?.(index, column.name);
+            const focused = editing?.row === index && editing.column === column.name;
+            const title = displayCell(row[field]);
+            return <td key={field}
+              className={`${column.primary ? 'key-cell ' : ''}${numeric.test(column.type) ? 'number ' : ''}${focused ? 'editing-cell' : ''}`}
+              onDoubleClick={editable ? () => onEdit?.(index, column.name) : undefined}
+              title={editable ? `${title}\nDouble-click to edit` : title}>{cellValue(row[field])}</td>;
+          })}
         </tr>)}</tbody>
     </table>
     {!page.rows.length && <Empty icon={<Table2 size={22} />} title="No rows" description="No data matches this selection." />}

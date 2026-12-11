@@ -109,6 +109,32 @@ impl Workspace {
             .ok_or_else(|| Failure::new("disconnected", "Connect to the database to continue."))
     }
 
+    pub async fn mutate_row(
+        &self,
+        id: &str,
+        object: &Object,
+        key: &[String],
+        change: &RowChange,
+        confirmed: bool,
+    ) -> Result<()> {
+        let session = {
+            let sessions = self.sessions.read().await;
+            let (profile, session) = sessions.get(id).ok_or_else(|| {
+                Failure::new("disconnected", "Connect to the database to continue.")
+            })?;
+            if (profile.environment == "production" || matches!(change, RowChange::Delete))
+                && !confirmed
+            {
+                return Err(Failure::new(
+                    "confirmation",
+                    "Confirm the row change to continue.",
+                ));
+            }
+            session.clone()
+        };
+        session.mutate_row(object, key, change).await
+    }
+
     pub async fn run(
         &self,
         id: &str,
