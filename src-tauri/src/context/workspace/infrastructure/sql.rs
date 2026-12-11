@@ -1,4 +1,5 @@
 use std::{
+    hash::{DefaultHasher, Hash, Hasher},
     process::Stdio,
     time::{Duration, Instant},
 };
@@ -18,6 +19,7 @@ use tokio::{
 };
 
 use super::super::domain::*;
+use super::row_write::{check_affected, WriteTarget};
 
 enum Pool {
     Postgres(PgPool),
@@ -129,6 +131,124 @@ impl Sql {
             Pool::Mysql(_) => Engine::Mysql,
         }
     }
+
+    async fn write_target(&self, object: &Object) -> Result<Option<(WriteTarget, Vec<String>)>> {
+        if object.kind != "table" {
+            return Ok(None);
+        }
+        type WriteColumn = (String, String, bool, bool, Option<String>, Option<String>);
+        let metadata: Vec<WriteColumn> = match &self.pool {
+            Pool::Postgres(pool) => {
+                sqlx::query_as(
+                    "SELECT a.attname::text, pg_catalog.format_type(a.atttypid, NULL),
+                    coalesce(to_jsonb(a)->>'attgenerated', '') = ''
+                    AND coalesce(to_jsonb(a)->>'attidentity', '') <> 'a'
+                    AND a.atttypid <> 'bytea'::regtype, false, NULL::text, NULL::text
+                 FROM pg_catalog.pg_attribute a
+                 JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'p')
+                   AND has_table_privilege(c.oid, 'SELECT')
+                   AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum",
+                )
+                .bind(&object.namespace)
+                .bind(&object.name)
+                .fetch_all(pool)
+                .await
+            }
+            Pool::Mysql(pool) => {
+                sqlx::query_as(
+                    "SELECT c.COLUMN_NAME, CAST(c.COLUMN_TYPE AS CHAR(256)),
+                    c.GENERATION_EXPRESSION = '' AND c.DATA_TYPE NOT IN
+                    ('binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob', 'bit',
+                     'geometry', 'point', 'linestring', 'polygon', 'multipoint', 'multilinestring',
+                     'multipolygon', 'geometrycollection', 'vector'),
+                    k.COLUMN_NAME IS NOT NULL, c.CHARACTER_SET_NAME, c.COLLATION_NAME
+                 FROM information_schema.COLUMNS c
+                 JOIN information_schema.TABLES t USING (TABLE_SCHEMA, TABLE_NAME)
+                 LEFT JOIN information_schema.KEY_COLUMN_USAGE k ON k.TABLE_SCHEMA = c.TABLE_SCHEMA
+                    AND k.TABLE_NAME = c.TABLE_NAME AND k.COLUMN_NAME = c.COLUMN_NAME
+                    AND k.CONSTRAINT_NAME = 'PRIMARY'
+                 WHERE c.TABLE_SCHEMA = ? AND c.TABLE_NAME = ? AND t.ENGINE = 'InnoDB'
+                 ORDER BY c.ORDINAL_POSITION",
+                )
+                .bind(&object.namespace)
+                .bind(&object.name)
+                .fetch_all(pool)
+                .await
+            }
+        }
+        .map_err(sql_error)?;
+        if metadata.is_empty() {
+            return Ok(None);
+        }
+        let (keys, conditions) = if self.engine() == Engine::Postgres {
+            (
+                ["tableoid", "ctid", "xmin"]
+                    .map(|name| format!("source.{name}::text"))
+                    .to_vec(),
+                Vec::new(),
+            )
+        } else {
+            let (mut keys, mut conditions): (Vec<_>, Vec<_>) = metadata
+                .iter()
+                .filter(|(_, _, _, primary, _, _)| *primary)
+                .map(|(name, kind, _, _, charset, collation)| {
+                    mysql_primary_key(name, kind, charset.as_deref().zip(collation.as_deref()))
+                })
+                .unzip();
+            if keys.is_empty() {
+                return Ok(None);
+            }
+            // Hex encodes binary values and keeps field boundaries distinct from NULL.
+            let fields = metadata
+                .iter()
+                .map(|(name, ..)| {
+                    format!(
+                        "COALESCE(HEX(CAST({} AS BINARY)), '-')",
+                        quote(Engine::Mysql, name)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut schema = DefaultHasher::new();
+            metadata.hash(&mut schema);
+            let snapshot = format!("SHA2(CONCAT_WS(':', '{}', {fields}), 256)", schema.finish());
+            conditions.push(format!("{snapshot} = ?"));
+            keys.push(snapshot);
+            (keys, conditions)
+        };
+        let columns = metadata
+            .into_iter()
+            .filter(|(_, _, editable, ..)| *editable)
+            .map(|(name, kind, ..)| (name, kind))
+            .collect();
+        Ok(Some((WriteTarget { columns, keys }, conditions)))
+    }
+}
+
+fn mysql_primary_key(name: &str, kind: &str, text: Option<(&str, &str)>) -> (String, String) {
+    let field = quote(Engine::Mysql, name);
+    let encoded = format!("HEX(CAST({field} AS BINARY))");
+    let predicate = match kind.split(['(', ' ']).next().unwrap_or(kind) {
+        "tinyint" | "smallint" | "mediumint" | "int" | "bigint" => {
+            let signedness = if kind.ends_with("unsigned") || kind.ends_with("zerofill") {
+                "UNSIGNED"
+            } else {
+                "SIGNED"
+            };
+            format!("{field} = CAST(UNHEX(?) AS {signedness})")
+        }
+        "binary" | "varbinary" => format!("{field} = UNHEX(?)"),
+        "char" | "varchar" if text.is_some() => {
+            let (charset, collation) = text.unwrap();
+            let charset = quote(Engine::Mysql, charset);
+            let collation = quote(Engine::Mysql, collation);
+            format!("{field} = CONVERT(UNHEX(?) USING {charset}) COLLATE {collation}")
+        }
+        _ => format!("{encoded} = ?"),
+    };
+    (encoded, predicate)
 }
 
 async fn tunnel(profile: &Profile, config: &Ssh) -> Result<(u16, Child)> {
@@ -215,11 +335,19 @@ async fn tunnel(profile: &Profile, config: &Ssh) -> Result<(u16, Child)> {
     ))
 }
 
-fn quote(engine: Engine, identifier: &str) -> String {
+pub(super) fn quote(engine: Engine, identifier: &str) -> String {
     let delimiter = if engine == Engine::Mysql { '`' } else { '"' };
     format!(
         "{delimiter}{}{delimiter}",
         identifier.replace(delimiter, &format!("{delimiter}{delimiter}"))
+    )
+}
+
+pub(super) fn table_name(engine: Engine, object: &Object) -> String {
+    format!(
+        "{}.{}",
+        quote(engine, &object.namespace),
+        quote(engine, &object.name)
     )
 }
 
@@ -228,12 +356,9 @@ pub(super) fn browse_statement(
     object: &Object,
     options: &Browse,
     columns: &[Column],
+    extra_projection: Vec<String>,
 ) -> Result<String> {
-    let table = format!(
-        "{}.{}",
-        quote(engine, &object.namespace),
-        quote(engine, &object.name)
-    );
+    let table = table_name(engine, object);
     let checked = |name: &str| {
         columns
             .iter()
@@ -245,8 +370,12 @@ pub(super) fn browse_statement(
         (Some(name), Some(_)) => {
             let name = checked(name)?;
             match engine {
-                Engine::Mysql => format!(" WHERE LOCATE(LOWER(?), LOWER(CAST({name} AS CHAR))) > 0"),
-                Engine::Sqlite => format!(" WHERE instr(lower(CAST({name} AS TEXT)), lower(?)) > 0"),
+                Engine::Mysql => {
+                    format!(" WHERE LOCATE(LOWER(?), LOWER(CAST({name} AS CHAR))) > 0")
+                }
+                Engine::Sqlite => {
+                    format!(" WHERE instr(lower(CAST({name} AS TEXT)), lower(?)) > 0")
+                }
                 _ => format!(" WHERE strpos(lower(CAST({name} AS TEXT)), lower($1)) > 0"),
             }
         }
@@ -271,22 +400,19 @@ pub(super) fn browse_statement(
     } else {
         format!(" ORDER BY {}", order.join(", "))
     };
-    let projection = if engine == Engine::Postgres {
-        columns
-            .iter()
-            .map(|column| {
-                let name = quote(engine, &column.name);
-                if pg_native_value(&column.data_type) {
-                    format!("source.{name}")
-                } else {
-                    format!("source.{name}::text AS {name}")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    } else {
-        "*".into()
-    };
+    let projection = columns
+        .iter()
+        .map(|column| {
+            let name = quote(engine, &column.name);
+            if engine == Engine::Postgres && !pg_native_value(&column.data_type) {
+                format!("source.{name}::text AS {name}")
+            } else {
+                format!("source.{name}")
+            }
+        })
+        .chain(extra_projection)
+        .collect::<Vec<_>>()
+        .join(", ");
     Ok(format!(
         "SELECT {projection} FROM {table} AS source{filter}{order} LIMIT {} OFFSET {}",
         PAGE_SIZE + 1,
@@ -501,49 +627,166 @@ impl Connector for Sql {
     async fn browse(&self, object: &Object, options: Browse) -> Result<Page> {
         let start = Instant::now();
         let columns = self.structure(object).await?.columns;
-        let sql = browse_statement(self.engine(), object, &options, &columns)?;
+        let engine = self.engine();
+        let target = self.write_target(object).await?.map(|(target, _)| target);
+        let projection =
+            target
+                .as_ref()
+                .map(|target| {
+                    let mut projection = target.keys.clone();
+                    if engine == Engine::Postgres {
+                        // Pack exact edit values so wide tables stay below PostgreSQL's column limit.
+                        let values = target
+                            .columns
+                            .iter()
+                            .map(|(name, _)| format!("source.{}::text", quote(engine, name)))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        projection.push(format!("ARRAY[{values}]::text[]"));
+                    } else {
+                        projection.extend(target.columns.iter().map(|(name, _)| {
+                            format!("CAST(source.{} AS CHAR)", quote(engine, name))
+                        }));
+                    }
+                    projection
+                })
+                .unwrap_or_default();
+        let sql = browse_statement(engine, object, &options, &columns, projection)?;
         let filter = options.filter_column.and(options.filter_value);
-        let mut rows: Vec<_> = match &self.pool {
+        let (rows, has_more, row_writes) = match &self.pool {
             Pool::Postgres(pool) => {
                 let mut query = sqlx::query(&sql);
                 if let Some(value) = filter {
                     query = query.bind(value);
                 }
-                query
-                    .fetch_all(pool)
-                    .await
-                    .map_err(sql_error)?
+                let mut results = query.fetch_all(pool).await.map_err(sql_error)?;
+                let has_more = results.len() > PAGE_SIZE;
+                results.truncate(PAGE_SIZE);
+                let row_writes = target
+                    .as_ref()
+                    .map(|target| {
+                        target.read(&results, columns.len(), |row, index| row.try_get(index))
+                    })
+                    .transpose()
+                    .map_err(sql_error)?;
+                let rows = results
                     .iter()
-                    .map(|row| (0..row.len()).map(|index| pg_value(row, index)).collect())
-                    .collect()
+                    .map(|row| {
+                        (0..columns.len())
+                            .map(|index| pg_value(row, index))
+                            .collect()
+                    })
+                    .collect();
+                (rows, has_more, row_writes)
             }
             Pool::Mysql(pool) => {
                 let mut query = sqlx::query(&sql);
                 if let Some(value) = filter {
                     query = query.bind(value);
                 }
-                query
-                    .fetch_all(pool)
-                    .await
-                    .map_err(sql_error)?
+                let mut results = query.fetch_all(pool).await.map_err(sql_error)?;
+                let has_more = results.len() > PAGE_SIZE;
+                results.truncate(PAGE_SIZE);
+                let row_writes = target
+                    .as_ref()
+                    .map(|target| {
+                        target.read(&results, columns.len(), |row, start| {
+                            // MySQL can label CAST(... AS CHAR) from JSON or long text as BLOB.
+                            (start..row.len())
+                                .map(|index| row.try_get_unchecked(index))
+                                .collect()
+                        })
+                    })
+                    .transpose()
+                    .map_err(sql_error)?;
+                let rows = results
                     .iter()
                     .map(|row| {
-                        (0..row.len())
+                        (0..columns.len())
                             .map(|index| mysql_value(row, index))
                             .collect()
                     })
-                    .collect()
+                    .collect();
+                (rows, has_more, row_writes)
             }
         };
-        let has_more = rows.len() > PAGE_SIZE;
-        rows.truncate(PAGE_SIZE);
         Ok(Page {
             columns,
             rows,
+            row_writes,
             has_more,
             elapsed_ms: start.elapsed().as_millis() as u64,
             ..Page::default()
         })
+    }
+
+    async fn mutate_row(&self, object: &Object, key: &[String], change: &RowChange) -> Result<()> {
+        let (target, conditions) = self.write_target(object).await?.ok_or_else(|| {
+            Failure::new("unsupported", "This table does not support editing rows.")
+        })?;
+        target.validate_key(key)?;
+        let engine = self.engine();
+        let table = table_name(engine, object);
+        let source = if engine == Engine::Postgres {
+            " AS source"
+        } else {
+            ""
+        };
+        let (statement, value) = match change {
+            RowChange::Delete => (format!("DELETE FROM {table}{source}"), None),
+            RowChange::Update { column, value } => {
+                let kind = target.column_type(column)?;
+                let parameter = if engine == Engine::Postgres {
+                    format!("($1::text)::{kind}")
+                } else {
+                    "?".into()
+                };
+                (
+                    format!(
+                        "UPDATE {table}{source} SET {} = {parameter}",
+                        quote(engine, column)
+                    ),
+                    Some(value),
+                )
+            }
+        };
+        match &self.pool {
+            Pool::Postgres(pool) => {
+                let i = usize::from(value.is_some()) + 1;
+                let sql = format!(
+                    "{statement} WHERE source.tableoid = ${i}::text::oid
+                    AND source.ctid = ${}::text::tid AND source.xmin = ${}::text::xid",
+                    i + 1,
+                    i + 2
+                );
+                let mut query = sqlx::query(&sql);
+                if let Some(value) = value {
+                    query = query.bind(value.as_deref());
+                }
+                for part in key {
+                    query = query.bind(part);
+                }
+                let mut transaction = pool.begin().await.map_err(sql_error)?;
+                let result = query.execute(&mut *transaction).await.map_err(sql_error)?;
+                check_affected(result.rows_affected())?;
+                transaction.commit().await.map_err(sql_error)
+            }
+            Pool::Mysql(pool) => {
+                let predicate = conditions.join(" AND ");
+                let sql = format!("{statement} WHERE {predicate}");
+                let mut query = sqlx::query(&sql);
+                if let Some(value) = value {
+                    query = query.bind(value.as_deref());
+                }
+                for part in key {
+                    query = query.bind(part);
+                }
+                let mut transaction = pool.begin().await.map_err(sql_error)?;
+                let result = query.execute(&mut *transaction).await.map_err(sql_error)?;
+                check_affected(result.rows_affected())?;
+                transaction.commit().await.map_err(sql_error)
+            }
+        }
     }
 
     async fn query(
@@ -822,6 +1065,19 @@ mod tests {
         assert_eq!(page.rows[0][0], "9223372036854775807");
         assert_eq!(page.rows[0][2], "44.8877");
         assert_eq!(page.rows[0][4], json!({"active": true}));
+        let key = page.row_writes.unwrap().keys.remove(0).unwrap();
+        let update = RowChange::Update {
+            column: "label".into(),
+            value: Some("O'Reilly ? $1".into()),
+        };
+        connection.mutate_row(&object, &key, &update).await.unwrap();
+        let changed = connection.browse(&object, Browse::default()).await.unwrap();
+        assert_eq!(changed.rows[0][1], Value::Null);
+        assert_eq!(changed.rows[1][1], "O'Reilly ? $1");
+        let stale = connection
+            .mutate_row(&object, &key, &RowChange::Delete)
+            .await;
+        assert_eq!(stale.unwrap_err().code, "rowChanged");
         assert_eq!(
             connection
                 .query("SELECT COUNT(*) AS items FROM smoke_rows", None, &run)
@@ -855,6 +1111,21 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(empty.columns[0].name, "label");
+
+        let key = changed.row_writes.unwrap().keys.remove(1).unwrap();
+        connection
+            .mutate_row(&object, &key, &RowChange::Delete)
+            .await
+            .unwrap();
+        assert_eq!(
+            connection
+                .browse(&object, Browse::default())
+                .await
+                .unwrap()
+                .rows
+                .len(),
+            1
+        );
 
         let operation = Arc::new(Operation::default());
         let query = tokio::spawn({

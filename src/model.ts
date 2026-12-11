@@ -60,6 +60,7 @@ export type Structure = { columns: Column[]; indexes: string[]; description?: st
 export type Page = {
   columns: Column[];
   rows: Value[][];
+  rowWrites?: { columns: string[]; keys: (string[] | null)[]; values: (string | null)[][] };
   hasMore: boolean;
   total?: number | null;
   affected?: number | null;
@@ -68,6 +69,7 @@ export type Page = {
   bytesBilled?: string | null;
   jobId?: string | null;
 };
+export type RowChange = { kind: 'update'; column: string; value: string | null } | { kind: 'delete' };
 export type Browse = { offset: number; sort?: string; descending: boolean; filterColumn?: string; filterValue?: string };
 export type Estimate = { bytes: string | null; exceedsLimit: boolean };
 export type TableTab = { kind: 'table'; id: string; connectionId: string; object: DbObject };

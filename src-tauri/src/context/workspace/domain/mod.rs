@@ -169,6 +169,8 @@ pub struct Structure {
 pub struct Page {
     pub columns: Vec<Column>,
     pub rows: Vec<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_writes: Option<RowWrites>,
     pub has_more: bool,
     pub total: Option<u64>,
     pub affected: Option<u64>,
@@ -176,6 +178,24 @@ pub struct Page {
     pub bytes_processed: Option<String>,
     pub bytes_billed: Option<String>,
     pub job_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RowWrites {
+    pub columns: Vec<String>,
+    pub keys: Vec<Option<Vec<String>>>,
+    pub values: Vec<Vec<Option<String>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum RowChange {
+    Update {
+        column: String,
+        value: Option<String>,
+    },
+    Delete,
 }
 
 #[derive(Default, Deserialize)]
@@ -216,6 +236,17 @@ pub trait Connector: Send + Sync {
     async fn objects(&self, namespace: &Namespace) -> Result<Vec<Object>>;
     async fn structure(&self, object: &Object) -> Result<Structure>;
     async fn browse(&self, object: &Object, options: Browse) -> Result<Page>;
+    async fn mutate_row(
+        &self,
+        _object: &Object,
+        _key: &[String],
+        _change: &RowChange,
+    ) -> Result<()> {
+        Err(Failure::new(
+            "unsupported",
+            "This table does not support editing rows.",
+        ))
+    }
     async fn query(&self, sql: &str, location: Option<&str>, operation: &Operation)
         -> Result<Page>;
     async fn cancel(&self, target: &CancelTarget) -> Result<()>;

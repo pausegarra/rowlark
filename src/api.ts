@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { Browse, DbObject, Estimate, Namespace, Page, Profile, Structure } from './model';
+import type { Browse, DbObject, Estimate, Namespace, Page, Profile, RowChange, Structure } from './model';
 import type { Value } from './data';
 
 type AppError = { code?: string; message?: string };
@@ -30,6 +30,8 @@ export const api = {
   objects: (id: string, namespace: Namespace) => command<DbObject[]>('objects', { id, namespace }),
   structure: (id: string, object: DbObject) => command<Structure>('structure', { id, object }),
   browse: (id: string, object: DbObject, options: Browse) => command<Page>('browse', { id, object, options }),
+  mutateRow: (id: string, object: DbObject, key: string[], change: RowChange, confirmed: boolean) =>
+    command<void>('mutate_row', { id, object, key, change, confirmed }),
   run: (id: string, operationId: string, sql: string, location: string | undefined, confirmed: boolean) =>
     command<Page>('run', { id, operationId, sql, location, confirmed }),
   cancel: (operationId: string) => command<void>('cancel', { operationId }),

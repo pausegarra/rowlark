@@ -128,6 +128,20 @@ async fn browse(
 }
 
 #[tauri::command]
+async fn mutate_row(
+    state: State<'_, Workspace>,
+    id: String,
+    object: Object,
+    key: Vec<String>,
+    change: RowChange,
+    confirmed: bool,
+) -> Result<()> {
+    state
+        .mutate_row(&id, &object, &key, &change, confirmed)
+        .await
+}
+
+#[tauri::command]
 async fn run(
     state: State<'_, Workspace>,
     id: String,
@@ -324,6 +338,7 @@ pub fn start() {
             objects,
             structure,
             browse,
+            mutate_row,
             run,
             cancel,
             estimate,
@@ -355,6 +370,90 @@ mod tests {
             Box::new(FileProfiles::new(folder)),
             Box::new(Connectors::default()),
         )
+    }
+
+    #[tokio::test]
+    async fn sqlite_changes_only_the_selected_composite_key() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("rows.sqlite");
+        std::fs::File::create(&path).unwrap();
+        let profile = sqlite_profile(&path);
+        let id = profile.id.clone();
+        let workspace = workspace(folder.path());
+        workspace.save(profile, None).await.unwrap();
+        let namespaces = workspace.connect(&id).await.unwrap();
+        let session = workspace.session(&id).await.unwrap();
+        session
+            .query(
+                r#"
+            CREATE TABLE "odd"" name" (part INTEGER, "other" TEXT, label TEXT,
+                derived TEXT GENERATED ALWAYS AS (upper(label)),
+                PRIMARY KEY (part, "other")) WITHOUT ROWID;
+            INSERT INTO "odd"" name" (part, "other", label) VALUES
+                (9223372036854775807, 'a', 'first'), (9223372036854775807, 'b', 'second');
+            CREATE VIEW row_view AS SELECT * FROM "odd"" name";
+        "#,
+                None,
+                &Operation::default(),
+            )
+            .await
+            .unwrap();
+        let objects = session.objects(&namespaces[0]).await.unwrap();
+        let page = session
+            .browse(&objects[0], Browse::default())
+            .await
+            .unwrap();
+        let writes = page.row_writes.unwrap();
+        assert!(!writes.columns.contains(&"derived".into()));
+        let key = writes.keys[1].as_ref().unwrap();
+        let change = RowChange::Update {
+            column: "label".into(),
+            value: None,
+        };
+        workspace
+            .mutate_row(&id, &objects[0], key, &change, false)
+            .await
+            .unwrap();
+        let page = session
+            .browse(&objects[0], Browse::default())
+            .await
+            .unwrap();
+        assert_eq!(page.rows[0][2], "first");
+        assert_eq!(page.rows[1][2], Value::Null);
+        assert_eq!(
+            workspace
+                .mutate_row(&id, &objects[0], key, &RowChange::Delete, false)
+                .await
+                .unwrap_err()
+                .code,
+            "confirmation"
+        );
+        assert_eq!(
+            workspace
+                .mutate_row(&id, &objects[0], key, &RowChange::Delete, true)
+                .await
+                .unwrap_err()
+                .code,
+            "rowChanged"
+        );
+        let writes = page.row_writes.unwrap();
+        let key = writes.keys[1].as_ref().unwrap();
+        workspace
+            .mutate_row(&id, &objects[0], key, &RowChange::Delete, true)
+            .await
+            .unwrap();
+        let page = session
+            .browse(&objects[0], Browse::default())
+            .await
+            .unwrap();
+        assert_eq!(page.rows.len(), 1);
+        assert_eq!(page.rows[0][2], "first");
+        assert!(session
+            .browse(&objects[1], Browse::default())
+            .await
+            .unwrap()
+            .row_writes
+            .is_none());
     }
 
     #[tokio::test]
