@@ -313,7 +313,7 @@ export function App() {
           description="Select a connection in the explorer and open a table or view.">
           {!showSidebar && <button className="button primary" onClick={() => setShowSidebar(true)}><PanelLeft size={16} /> Show explorer</button>}
         </Empty> : <Empty icon={<Database size={26} />} title="Connect a database"
-          description="Browse PostgreSQL, MySQL, or BigQuery.">
+          description="Browse PostgreSQL, MySQL, BigQuery, or SQLite.">
           <button className="button primary" onClick={openNew}><Plus size={16} /> New connection</button>
         </Empty>)}
         {tabData.map(tab => {
@@ -356,7 +356,9 @@ export function App() {
       </div>
     </Dialog>}
     {dialog?.kind === 'delete' && <Dialog title="Delete connection" onClose={closeDialog} busy={dialogBusy}>
-      <div className="dialog-body"><p>This will delete the “{dialog.profile.name}” profile, its Keychain password, and its local queries.</p>{dialogError && <ErrorNotice>{dialogError}</ErrorNotice>}</div>
+      <div className="dialog-body"><p>{dialog.profile.engine === 'sqlite'
+        ? <>This will delete the “{dialog.profile.name}” profile and its local queries.</>
+        : <>This will delete the “{dialog.profile.name}” profile, its Keychain password, and its local queries.</>}</p>{dialogError && <ErrorNotice>{dialogError}</ErrorNotice>}</div>
       <div className="dialog-footer"><div className="spacer" /><button className="button text" onClick={closeDialog} disabled={dialogBusy}>Cancel</button>
         <button className="button danger-button" disabled={dialogBusy} onClick={() => void deleteProfile(dialog.profile)}>Delete profile</button></div>
     </Dialog>}

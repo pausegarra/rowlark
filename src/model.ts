@@ -1,6 +1,6 @@
 import type { Value } from './data';
 
-export type Engine = 'postgres' | 'mysql' | 'bigquery';
+export type Engine = 'postgres' | 'mysql' | 'bigquery' | 'sqlite';
 export type Tls = 'disabled' | 'preferred' | 'required' | 'verified';
 export type Environment = 'local' | 'development' | 'staging' | 'production';
 
@@ -22,9 +22,12 @@ export type Profile = {
   billingProject: string;
   location: string;
   maxBytesBilled: string;
+  sqlitePath?: string;
 };
 
-export const engineNames: Record<Engine, string> = { postgres: 'PostgreSQL', mysql: 'MySQL', bigquery: 'BigQuery' };
+export const engineNames: Record<Engine, string> = { postgres: 'PostgreSQL', mysql: 'MySQL', bigquery: 'BigQuery', sqlite: 'SQLite' };
+
+export const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
 export const environmentNames: Record<Environment, string> = {
   local: 'Local', development: 'Development', staging: 'Staging', production: 'Production',

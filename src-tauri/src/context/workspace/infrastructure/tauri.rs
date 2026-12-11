@@ -15,6 +15,7 @@ use super::{
     },
     bigquery::{Adc, BigQuery},
     sql::Sql,
+    sqlite::Sqlite,
     storage::FileProfiles,
 };
 
@@ -26,10 +27,10 @@ struct Connectors {
 #[async_trait]
 impl OpenConnection for Connectors {
     async fn open(&self, profile: &Profile, password: &str) -> Result<Arc<dyn Connector>> {
-        if profile.engine == Engine::Bigquery {
-            Ok(Arc::new(BigQuery::new(profile, self.adc.clone())?))
-        } else {
-            Ok(Arc::new(Sql::connect(profile, password).await?))
+        match profile.engine {
+            Engine::Bigquery => Ok(Arc::new(BigQuery::new(profile, self.adc.clone())?)),
+            Engine::Sqlite => Ok(Arc::new(Sqlite::connect(&profile.sqlite_path).await?)),
+            Engine::Postgres | Engine::Mysql => Ok(Arc::new(Sql::connect(profile, password).await?)),
         }
     }
 }
@@ -42,6 +43,30 @@ async fn profiles(state: State<'_, Workspace>) -> Result<Vec<Profile>> {
 #[tauri::command]
 async fn login_adc(adc: State<'_, Arc<Adc>>) -> Result<()> {
     adc.login().await
+}
+
+#[tauri::command]
+async fn pick_sqlite_file(app: AppHandle) -> Result<Option<String>> {
+    let file = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Choose SQLite database")
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|error| Failure::new("file", error.to_string()))?;
+    file.map(|file| {
+        let path = file
+            .into_path()
+            .map_err(|error| Failure::new("file", error.to_string()))?;
+        path.into_os_string().into_string().map_err(|_| {
+            Failure::new(
+                "file",
+                "The database path contains characters Rowlark cannot read.",
+            )
+        })
+    })
+    .transpose()
 }
 
 #[tauri::command]
@@ -290,6 +315,7 @@ pub fn start() {
         .invoke_handler(tauri::generate_handler![
             profiles,
             login_adc,
+            pick_sqlite_file,
             save_profile,
             delete_profile,
             test_profile,
@@ -306,4 +332,152 @@ pub fn start() {
         ])
         .run(tauri::generate_context!())
         .expect("error starting Rowlark");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sqlite_profile(path: &std::path::Path) -> Profile {
+        serde_json::from_value(json!({
+            "id": uuid::Uuid::new_v4().to_string(),
+            "name": "Local fixture", "engine": "sqlite", "environment": "local",
+            "favorite": false, "host": "", "port": 0, "database": "", "user": "",
+            "tls": "disabled", "caFile": "", "ssh": null, "project": "",
+            "billingProject": "", "location": "", "maxBytesBilled": "",
+            "sqlitePath": path.to_str().unwrap(),
+        }))
+        .unwrap()
+    }
+
+    fn workspace(folder: &std::path::Path) -> Workspace {
+        Workspace::new(
+            Box::new(FileProfiles::new(folder)),
+            Box::new(Connectors::default()),
+        )
+    }
+
+    #[tokio::test]
+    async fn sqlite_profile_reopens_original_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("Local #1? 数据");
+        std::fs::File::create(&path).unwrap();
+        let profile = sqlite_profile(&path);
+        let id = profile.id.clone();
+        let first = workspace(folder.path());
+        first.test(profile.clone(), None).await.unwrap();
+        first.save(profile, None).await.unwrap();
+        first.connect(&id).await.unwrap();
+        first.run(&id, "write".into(), r#"
+            CREATE TABLE "odd"" name" (id INTEGER PRIMARY KEY, label TEXT, payload);
+            CREATE VIEW sample AS SELECT id FROM "odd"" name";
+            CREATE INDEX sample_label ON "odd"" name" (label);
+            INSERT INTO "odd"" name" VALUES (1, 'Hello %_ world', x'00FF'), (2, 'Hello world', NULL);
+        "#, None, false).await.unwrap();
+        first.disconnect(&id).await;
+        drop(first);
+
+        let reopened = workspace(folder.path());
+        let saved = reopened.list().await.unwrap();
+        assert_eq!(
+            serde_json::to_value(&saved[0]).unwrap()["sqlitePath"],
+            path.to_str().unwrap()
+        );
+        let namespaces = reopened.connect(&id).await.unwrap();
+        let session = reopened.session(&id).await.unwrap();
+        let objects = session.objects(&namespaces[0]).await.unwrap();
+        assert!(objects
+            .iter()
+            .any(|object| object.name == "sample" && object.kind == "view"));
+        let table = objects
+            .iter()
+            .find(|object| object.name == "odd\" name")
+            .unwrap();
+        let structure = session.structure(table).await.unwrap();
+        assert!(structure.columns[0].primary);
+        assert_eq!(structure.indexes.len(), 1);
+        let page = session
+            .browse(
+                table,
+                Browse {
+                    filter_column: Some("label".into()),
+                    filter_value: Some("%_".into()),
+                    ..Browse::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            page.rows,
+            vec![vec![json!(1), json!("Hello %_ world"), json!("AP8=")]]
+        );
+
+        let result = reopened
+            .run(
+                &id,
+                "read".into(),
+                "SELECT 9223372036854775807 AS largest, NULL AS missing, 1.5 AS real",
+                None,
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            result.rows,
+            vec![vec![json!("9223372036854775807"), Value::Null, json!(1.5)]]
+        );
+
+        reopened.disconnect(&id).await;
+        let moved = folder.path().join("moved.db");
+        std::fs::rename(&path, &moved).unwrap();
+        let error = reopened.connect(&id).await.err().unwrap();
+        assert_eq!(error.code, "notFound");
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn sqlite_save_rejects_non_database_files() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("invalid.sqlite");
+        std::fs::write(&path, "this is not a SQLite database").unwrap();
+        let workspace = workspace(folder.path());
+        let error = workspace
+            .save(sqlite_profile(&path), None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "validation");
+        assert!(workspace.list().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn sqlite_query_can_be_cancelled() {
+        use std::time::Duration;
+
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let connector = Sqlite::connect(file.path().to_str().unwrap())
+            .await
+            .unwrap();
+        let operation = Operation::default();
+        let query = connector.query(
+            "WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n + 1 FROM seq) SELECT sum(n) FROM seq",
+            None,
+            &operation,
+        );
+        let cancel = async {
+            loop {
+                if let Some(target) = operation.target.lock().await.as_ref() {
+                    return connector.cancel(target).await;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let (output, cancelled) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(query, cancel)
+        })
+        .await
+        .expect("SQLite query should stop when canceled");
+        cancelled.unwrap();
+        assert_eq!(output.err().unwrap().code, "cancelled");
+        assert!(connector.query("SELECT 1", None, &operation).await.is_ok());
+    }
 }

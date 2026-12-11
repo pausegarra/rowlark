@@ -20,6 +20,7 @@ function command<T>(name: string, args?: Record<string, unknown>) {
 
 export const api = {
   loginGoogle: () => command<void>('login_adc'),
+  pickSqliteFile: () => command<string | null>('pick_sqlite_file'),
   profiles: () => isTauri() ? command<Profile[]>('profiles') : Promise.resolve([]),
   save: (profile: Profile, password?: string) => command<void>('save_profile', { profile, password }),
   remove: (id: string) => command<void>('delete_profile', { id }),

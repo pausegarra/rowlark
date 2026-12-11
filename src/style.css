@@ -134,6 +134,7 @@ svg { flex: 0 0 auto; stroke-width: 1.65; }
 .connection-symbol { width: 28px; height: 28px; flex: 0 0 28px; display: grid; place-items: center; border-radius: 7px; background: var(--badge-blue); color: var(--blue); }
 .connection-symbol.mysql { background: var(--badge-yellow); color: var(--yellow); }
 .connection-symbol.bigquery { background: var(--selected); color: var(--accent-text); }
+.connection-symbol.sqlite { background: var(--badge-green); color: var(--green); }
 .connection-name { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .connection-name strong, .connection-name small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .connection-name strong { font-size: 12px; font-weight: 650; }
@@ -273,6 +274,7 @@ button.column-heading:hover { background: var(--hover); }
 .engine-icon.postgres { color: var(--blue); }
 .engine-icon.mysql { color: var(--yellow); }
 .engine-icon.bigquery { color: var(--accent); }
+.engine-icon.sqlite { color: var(--green); }
 .environment { color: var(--text-muted); background: var(--hover); border-radius: 5px; font-size: 10px; padding: 2px 5px; }
 .environment.production { color: var(--red); background: var(--badge-red); }
 .location-field { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--text-muted); }
@@ -311,7 +313,7 @@ button.column-heading:hover { background: var(--hover); }
 .connection-dialog { width: min(555px, calc(100% - 28px)); }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .field-label, form label, .settings-body label { color: var(--text-secondary); font-size: 11px; font-weight: 600; }
-.engine-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin: 6px 0 13px; }
+.engine-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin: 6px 0 13px; }
 .engine-option { min-height: 39px; display: flex; align-items: center; gap: 7px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--input); font-size: 12px; }
 .engine-option[aria-pressed="true"] { border-color: var(--accent); background: var(--selected); color: var(--accent-text); }
 .engine-option:hover { background: var(--hover); }
@@ -329,6 +331,15 @@ input[type="checkbox"] { accent-color: var(--accent-strong); width: 15px; height
 .form-section-row { justify-content: space-between; margin-block: 4px 6px; font-size: 11px; color: var(--text-secondary); font-weight: 610; }
 .inline-form { margin-bottom: 7px; }
 .inline-form input { flex: 1; }
+.sqlite-file-field { margin-bottom: 8px; }
+.sqlite-file { width: 100%; min-height: 60px; display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-top: 4px; background: var(--input); border: 1px dashed var(--border-strong); border-radius: 7px; text-align: left; }
+.sqlite-file:hover, .sqlite-file.dragging { border-color: var(--accent); background: var(--selected); }
+.sqlite-file > svg { flex: none; color: var(--accent-text); }
+.sqlite-file-details { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.sqlite-file-details > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sqlite-file-details strong { font-size: 12px; font-weight: 610; }
+.sqlite-file-details span, .sqlite-file-change { font-size: 11px; color: var(--text-muted); }
+.sqlite-file-change { flex: none; color: var(--accent-text); }
 .advanced-toggle { margin: 2px 0 5px; padding-left: 4px; }
 .advanced-toggle .closed { transform: rotate(-90deg); }
 .advanced-fields { border-top: 1px solid var(--border); padding-top: 8px; margin-bottom: 8px; }

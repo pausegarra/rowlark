@@ -1,11 +1,11 @@
 import { useMemo, useRef, useState } from 'react';
-import { MySQL, PostgreSQL, StandardSQL, sql } from '@codemirror/lang-sql';
+import { MySQL, PostgreSQL, SQLite, StandardSQL, sql } from '@codemirror/lang-sql';
 import { ensureSyntaxTree } from '@codemirror/language';
 import CodeMirror, { EditorView, type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { AlertTriangle, Bookmark, Braces, Code2, LoaderCircle, Play, Square, SquareTerminal } from 'lucide-react';
 import { api, errorCode, errorMessage } from '../api';
 import { bytesLabel } from '../data';
-import { engineNames, environmentNames, panelDomId, tabDomId, type Estimate, type Page, type Profile, type QueryTab } from '../model';
+import { engineNames, environmentNames, fileName, panelDomId, tabDomId, type Estimate, type Page, type Profile, type QueryTab } from '../model';
 import { Grid, GridActions, Inspector, Pager } from './DataGrid';
 import { Dialog, Empty, EngineIcon, ErrorNotice } from './ui';
 
@@ -61,7 +61,8 @@ export function QueryPane({ tab, active, online, profile, dark, schema, onChange
   const production = profile.environment === 'production';
   const bigQuery = profile.engine === 'bigquery';
   const location = bigQuery ? tab.location?.trim() || profile.location : undefined;
-  const dialect = profile.engine === 'postgres' ? PostgreSQL : profile.engine === 'mysql' ? MySQL : StandardSQL;
+  const dialect = { postgres: PostgreSQL, mysql: MySQL, sqlite: SQLite, bigquery: StandardSQL }[profile.engine];
+  const database = profile.sqlitePath ? fileName(profile.sqlitePath) : profile.database || profile.host;
   const extensions = useMemo(() => [sql({ dialect, schema }), editorAppearance], [dialect, schema]);
   const page = results ? { ...results, rows: results.rows.slice(offset, offset + resultSize), hasMore: results.rows.length > offset + resultSize } : undefined;
 
@@ -126,14 +127,14 @@ export function QueryPane({ tab, active, online, profile, dark, schema, onChange
   return <div className="pane query-pane" role="tabpanel" id={panelDomId(tab.id)} aria-labelledby={tabDomId(tab.id)} hidden={!active}>
     <div className="query-header">
       <div className="query-target"><EngineIcon engine={profile.engine} /><div><strong>{profile.name}</strong>
-        <span>{bigQuery ? `${profile.billingProject || profile.project} · ${profile.project}` : `${engineNames[profile.engine]} · ${profile.database || profile.host}`}</span></div></div>
+        <span title={profile.sqlitePath}>{bigQuery ? `${profile.billingProject || profile.project} · ${profile.project}` : `${engineNames[profile.engine]} · ${database}`}</span></div></div>
       <span className={`environment ${profile.environment}`}>{environmentNames[profile.environment]}</span>
       {bigQuery && <label className="location-field">Location<input value={tab.location ?? profile.location} onChange={event => onLocation(event.target.value)} aria-label="Execution location" /></label>}
       <div className="spacer" />
       <button className="button text small" onClick={async () => {
         try {
-          const { formatDialect, postgresql, mysql, bigquery } = await import('sql-formatter');
-          const dialect = profile.engine === 'postgres' ? postgresql : profile.engine === 'mysql' ? mysql : bigquery;
+          const { formatDialect, postgresql, mysql, bigquery, sqlite } = await import('sql-formatter');
+          const dialect = { postgres: postgresql, mysql, bigquery, sqlite }[profile.engine];
           onChange(formatDialect(tab.sql, { dialect, keywordCase: 'upper' }));
           setError('');
         } catch { setError('Could not format this SQL statement.'); }

@@ -26,6 +26,13 @@ pub enum Engine {
     Postgres,
     Mysql,
     Bigquery,
+    Sqlite,
+}
+
+impl Engine {
+    pub fn uses_password(self) -> bool {
+        matches!(self, Self::Postgres | Self::Mysql)
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,12 +73,21 @@ pub struct Profile {
     pub billing_project: String,
     pub location: String,
     pub max_bytes_billed: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sqlite_path: String,
 }
 
 impl Profile {
     pub fn validate(&self) -> Result<()> {
         if self.name.trim().is_empty() {
             return Err(Failure::new("validation", "Enter a connection name."));
+        }
+        if self.engine == Engine::Sqlite {
+            return if std::path::Path::new(&self.sqlite_path).is_absolute() {
+                Ok(())
+            } else {
+                Err(Failure::new("validation", "Choose a SQLite database file."))
+            };
         }
         if self.engine == Engine::Bigquery {
             if self.project.trim().is_empty() || self.location.trim().is_empty() {
@@ -188,6 +204,7 @@ pub enum CancelTarget {
     Postgres(i32),
     Mysql(u64),
     Bigquery { id: String, location: String },
+    Sqlite(std::sync::Arc<std::sync::atomic::AtomicBool>),
 }
 
 pub const PAGE_SIZE: usize = 50;
