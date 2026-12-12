@@ -31,7 +31,7 @@ pub struct Sql {
     _tunnel: Option<Child>,
 }
 
-fn sql_error(error: sqlx::Error) -> Failure {
+pub(super) fn sql_error(error: sqlx::Error) -> Failure {
     if let Some(db) = error.as_database_error() {
         let code = db.code();
         let kind = match code.as_deref() {
@@ -49,6 +49,33 @@ fn sql_error(error: sqlx::Error) -> Failure {
 }
 
 impl Sql {
+    async fn browse_columns(&self, object: &Object) -> Result<Vec<Column>> {
+        type Metadata = (String, String, bool, bool, Option<String>);
+        let metadata: Vec<Metadata> = match &self.pool {
+            Pool::Postgres(pool) =>
+                sqlx::query_as("SELECT a.attname::text, pg_catalog.format_type(a.atttypid,a.atttypmod), NOT a.attnotnull, EXISTS (SELECT 1 FROM pg_catalog.pg_constraint pk WHERE pk.conrelid=c.oid AND pk.contype='p' AND a.attnum=ANY(pk.conkey)), col_description(c.oid,a.attnum) FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid=a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relname=$2 AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum").bind(&object.namespace).bind(&object.name).fetch_all(pool).await.map_err(sql_error)?,
+            Pool::Mysql(pool) =>
+                sqlx::query("SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE='YES', COLUMN_KEY='PRI', NULLIF(COLUMN_COMMENT,'') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION").bind(&object.namespace).bind(&object.name).try_map(|row: MySqlRow| Ok((row.try_get_unchecked(0)?, row.try_get_unchecked(1)?, row.try_get(2)?, row.try_get(3)?, row.try_get_unchecked(4)?))).fetch_all(pool).await.map_err(sql_error)?,
+        };
+        if metadata.is_empty() {
+            return Err(Failure::new(
+                "notFound",
+                "The table is missing or your account cannot view its columns.",
+            ));
+        }
+        let columns = metadata
+            .into_iter()
+            .map(|(name, data_type, nullable, primary, description)| Column {
+                name,
+                data_type,
+                nullable,
+                primary,
+                description,
+            })
+            .collect();
+        Ok(columns)
+    }
+
     pub async fn connect(profile: &Profile, password: &str) -> Result<Self> {
         let (host, port, tunnel) = match &profile.ssh {
             Some(config) => {
@@ -589,44 +616,74 @@ impl Connector for Sql {
             .collect())
     }
 
-    async fn structure(&self, object: &Object) -> Result<Structure> {
-        type Metadata = (String, String, bool, bool, Option<String>);
-        let (metadata, indexes): (Vec<Metadata>, Vec<String>) = match &self.pool {
-            Pool::Postgres(pool) => (
-                sqlx::query_as("SELECT a.attname::text, pg_catalog.format_type(a.atttypid,a.atttypmod), NOT a.attnotnull, EXISTS (SELECT 1 FROM pg_catalog.pg_constraint pk WHERE pk.conrelid=c.oid AND pk.contype='p' AND a.attnum=ANY(pk.conkey)), col_description(c.oid,a.attnum) FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid=a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relname=$2 AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum").bind(&object.namespace).bind(&object.name).fetch_all(pool).await.map_err(sql_error)?,
-                sqlx::query_scalar("SELECT indexdef FROM pg_catalog.pg_indexes WHERE schemaname=$1 AND tablename=$2 ORDER BY indexname").bind(&object.namespace).bind(&object.name).fetch_all(pool).await.map_err(sql_error)?,
-            ),
-            Pool::Mysql(pool) => (
-                sqlx::query("SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE='YES', COLUMN_KEY='PRI', NULLIF(COLUMN_COMMENT,'') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION").bind(&object.namespace).bind(&object.name).try_map(|row: MySqlRow| Ok((row.try_get_unchecked(0)?, row.try_get_unchecked(1)?, row.try_get(2)?, row.try_get(3)?, row.try_get_unchecked(4)?))).fetch_all(pool).await.map_err(sql_error)?,
-                sqlx::query("SELECT CONCAT(INDEX_NAME, ' (', GROUP_CONCAT(COALESCE(COLUMN_NAME, '?') ORDER BY SEQ_IN_INDEX SEPARATOR ', '), ')') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? GROUP BY INDEX_NAME ORDER BY INDEX_NAME").bind(&object.namespace).bind(&object.name).try_map(|row: MySqlRow| row.try_get_unchecked(0)).fetch_all(pool).await.map_err(sql_error)?,
-            ),
-        };
-        if metadata.is_empty() {
-            return Err(Failure::new(
-                "notFound",
-                "The table is missing or your account cannot view its columns.",
-            ));
+    async fn design(&self, object: &Object) -> Result<Design> {
+        use super::relational_design;
+        match &self.pool {
+            Pool::Postgres(pool) => {
+                relational_design::postgres(&mut *pool.acquire().await.map_err(sql_error)?, object)
+                    .await
+            }
+            Pool::Mysql(pool) => {
+                relational_design::mysql(&mut *pool.acquire().await.map_err(sql_error)?, object)
+                    .await
+            }
         }
-        let columns = metadata
-            .into_iter()
-            .map(|(name, data_type, nullable, primary, description)| Column {
-                name,
-                data_type,
-                nullable,
-                primary,
-                description,
-            })
-            .collect();
-        Ok(Structure {
-            columns,
-            indexes,
-            description: None,
-        })
+    }
+
+    async fn preview_schema(
+        &self,
+        object: &Object,
+        change: &SchemaChange,
+    ) -> Result<SchemaPreview> {
+        super::relational_design::plan(self.engine(), object, &self.design(object).await?, change)
+    }
+
+    async fn apply_schema(
+        &self,
+        object: &Object,
+        change: &SchemaChange,
+        approved: &SchemaPreview,
+    ) -> Result<()> {
+        use super::relational_design;
+        match &self.pool {
+            Pool::Postgres(pool) => {
+                let mut tx = pool.begin().await.map_err(sql_error)?;
+                let lock = format!(
+                    "LOCK TABLE {} IN ACCESS EXCLUSIVE MODE",
+                    table_name(self.engine(), object)
+                );
+                sqlx::query(&lock)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(sql_error)?;
+                let design = relational_design::postgres(&mut tx, object).await?;
+                let preview = relational_design::plan(self.engine(), object, &design, change)?;
+                preview.check(approved)?;
+                for statement in &preview.statements {
+                    sqlx::query(statement)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(sql_error)?;
+                }
+                tx.commit().await.map_err(sql_error)
+            }
+            Pool::Mysql(pool) => {
+                let mut connection = pool.acquire().await.map_err(sql_error)?;
+                let design = relational_design::mysql(&mut connection, object).await?;
+                let preview = relational_design::plan(self.engine(), object, &design, change)?;
+                preview.check(approved)?;
+                sqlx::query(&preview.statements[0])
+                    .execute(&mut *connection)
+                    .await
+                    .map_err(sql_error)?;
+                Ok(())
+            }
+        }
     }
 
     async fn browse(&self, object: &Object, options: Browse) -> Result<Page> {
         let start = Instant::now();
-        let columns = self.structure(object).await?.columns;
+        let columns = self.browse_columns(object).await?;
         let engine = self.engine();
         let target = self.write_target(object).await?.map(|(target, _)| target);
         let projection =
@@ -1033,8 +1090,8 @@ mod tests {
             .expect("fixture namespace");
         let run = Operation::default();
         for source in [
-            "CREATE TABLE IF NOT EXISTS smoke_rows (id BIGINT PRIMARY KEY, label VARCHAR(100), amount DECIMAL(20,4), flag BOOLEAN, payload JSON)",
-            "DELETE FROM smoke_rows",
+            "DROP TABLE IF EXISTS smoke_rows",
+            "CREATE TABLE smoke_rows (id BIGINT PRIMARY KEY, label VARCHAR(100), amount DECIMAL(20,4), flag BOOLEAN, payload JSON)",
             r#"INSERT INTO smoke_rows VALUES (9223372036854775807, 'Marina', 44.8877, TRUE, '{"active":true}'), (14, NULL, 0.0000, FALSE, NULL)"#,
         ] {
             connection.query(source, None, &run).await.unwrap();
@@ -1046,9 +1103,9 @@ mod tests {
             .into_iter()
             .find(|table| table.name == "smoke_rows")
             .unwrap();
-        let data = connection.structure(&object).await.unwrap();
+        let data = connection.design(&object).await.unwrap();
         assert_eq!(data.columns.len(), 5);
-        assert!(data.columns[0].primary);
+        assert!(data.columns[0].column.primary);
         assert!(!data.indexes.is_empty());
         let page = connection
             .browse(
@@ -1127,6 +1184,7 @@ mod tests {
             1
         );
 
+        exercise_design(&connection, &object, engine).await;
         let operation = Arc::new(Operation::default());
         let query = tokio::spawn({
             let session = connection.clone();
@@ -1154,6 +1212,112 @@ mod tests {
             Ok(page) if engine == Engine::Mysql => assert_eq!(page.rows, vec![vec![json!("1")]]),
             Ok(_) => panic!("PostgreSQL query continued after cancellation"),
         }
+    }
+
+    async fn exercise_design(connection: &Sql, object: &Object, engine: Engine) {
+        async fn apply(connection: &Sql, object: &Object, change: &SchemaChange) -> SchemaPreview {
+            let preview = connection.preview_schema(object, change).await.unwrap();
+            connection
+                .apply_schema(object, change, &preview)
+                .await
+                .unwrap();
+            preview
+        }
+        let design = connection.design(object).await.unwrap();
+        assert_eq!(design.columns.len(), 5);
+        assert!(design
+            .constraints
+            .iter()
+            .any(|key| key.kind == "Primary key"));
+        assert!(!design.indexes[0].editable);
+        let mut column = SchemaChange {
+            section: SchemaSection::Columns,
+            name: "odd field".into(),
+            definition: "INT NOT NULL DEFAULT 7 COMMENT 'example, comment'".into(),
+            column: Some(ColumnSettings {
+                data_type: "integer".into(),
+                nullable: false,
+                default_sql: "7".into(),
+                description: "example, comment".into(),
+                extra: String::new(),
+                using_sql: String::new(),
+            }),
+            ..SchemaChange::default()
+        };
+        let preview = apply(connection, object, &column).await;
+        let design = connection.design(object).await.unwrap();
+        let added = design
+            .columns
+            .iter()
+            .find(|field| field.column.name == "odd field")
+            .unwrap();
+        assert_eq!(
+            added.column.description.as_deref(),
+            Some("example, comment")
+        );
+        assert_eq!(added.default_sql.as_deref(), Some("7"));
+        assert!(!added.column.nullable);
+        assert!(connection
+            .apply_schema(object, &column, &preview)
+            .await
+            .is_err());
+        column.original = Some("odd field".into());
+        column.name = "renamed field".into();
+        column.definition = "BIGINT DEFAULT 8".into();
+        let settings = column.column.as_mut().unwrap();
+        settings.data_type = "bigint".into();
+        settings.nullable = true;
+        settings.default_sql = "8".into();
+        apply(connection, object, &column).await;
+
+        let mut index = SchemaChange {
+            section: SchemaSection::Indexes,
+            name: "smoke_design_ix".into(),
+            definition: format!("({})", quote(engine, "renamed field")),
+            ..SchemaChange::default()
+        };
+        apply(connection, object, &index).await;
+        index.original = Some(index.name.clone());
+        index.kind = "Unique".into();
+        apply(connection, object, &index).await;
+        let mut check = SchemaChange {
+            section: SchemaSection::Constraints,
+            name: "smoke_design_check".into(),
+            definition: format!("CHECK ({} >= 7)", quote(engine, "renamed field")),
+            ..SchemaChange::default()
+        };
+        apply(connection, object, &check).await;
+        check.original = Some(
+            connection
+                .design(object)
+                .await
+                .unwrap()
+                .constraints
+                .into_iter()
+                .find(|constraint| constraint.name == check.name)
+                .unwrap()
+                .id,
+        );
+        check.definition = format!("CHECK ({} >= 0)", quote(engine, "renamed field"));
+        apply(connection, object, &check).await;
+        let design = connection.design(object).await.unwrap();
+        assert!(design
+            .indexes
+            .iter()
+            .any(|index| index.kind == "Unique" && index.name == "smoke_design_ix"));
+        assert!(design
+            .constraints
+            .iter()
+            .any(|check| check.kind == "Check" && check.name == "smoke_design_check"));
+
+        check.drop = true;
+        apply(connection, object, &check).await;
+        index.drop = true;
+        apply(connection, object, &index).await;
+        column.original = Some(column.name.clone());
+        column.drop = true;
+        apply(connection, object, &column).await;
+        assert_eq!(connection.design(object).await.unwrap().columns.len(), 5);
     }
 
     #[tokio::test]

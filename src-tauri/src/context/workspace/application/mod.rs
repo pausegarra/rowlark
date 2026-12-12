@@ -1,7 +1,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 use super::domain::*;
 
@@ -27,6 +27,7 @@ pub struct Workspace {
     opener: Box<dyn OpenConnection>,
     sessions: RwLock<Sessions>,
     in_flight: RwLock<Operations>,
+    schema_change: Mutex<()>,
 }
 
 impl Workspace {
@@ -36,6 +37,7 @@ impl Workspace {
             opener,
             sessions: RwLock::default(),
             in_flight: RwLock::default(),
+            schema_change: Mutex::default(),
         }
     }
 
@@ -107,6 +109,27 @@ impl Workspace {
             .get(id)
             .map(|(_, connector)| connector.clone())
             .ok_or_else(|| Failure::new("disconnected", "Connect to the database to continue."))
+    }
+
+    pub async fn apply_schema(
+        &self,
+        id: &str,
+        object: &Object,
+        change: &SchemaChange,
+        approved: &SchemaPreview,
+        confirmed: bool,
+    ) -> Result<()> {
+        if !confirmed {
+            return Err(Failure::new(
+                "confirmation",
+                "Confirm the SQL before changing the table structure.",
+            ));
+        }
+        let _guard = self.schema_change.lock().await;
+        self.session(id)
+            .await?
+            .apply_schema(object, change, approved)
+            .await
     }
 
     pub async fn mutate_row(

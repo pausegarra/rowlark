@@ -498,18 +498,58 @@ impl Connector for BigQuery {
             .collect())
     }
 
-    async fn structure(&self, object: &Object) -> Result<Structure> {
+    async fn design(&self, object: &Object) -> Result<Design> {
+        use super::bigquery_design;
         let table = self.table(object).await?;
-        let primary = &table["tableConstraints"]["primaryKey"]["columns"];
-        let mut columns = columns(&table["schema"]["fields"]);
-        for column in &mut columns {
-            column.primary = entries(primary).any(|field| field == &column.name);
+        let mut design = bigquery_design::metadata(&table);
+        if design.editable {
+            let sql = bigquery_design::indexes_sql(&self.project, object);
+            let result = self
+                .query(&sql, object.location.as_deref(), &Operation::default())
+                .await;
+            match result.and_then(bigquery_design::index_metadata) {
+                Ok(indexes) => design.indexes = indexes,
+                Err(error) => design.index_error = Some(error.message),
+            }
         }
-        Ok(Structure {
-            columns,
-            indexes: vec![],
-            description: table["description"].as_str().map(str::to_owned),
-        })
+        Ok(design)
+    }
+
+    async fn preview_schema(
+        &self,
+        object: &Object,
+        change: &SchemaChange,
+    ) -> Result<SchemaPreview> {
+        super::bigquery_design::plan(&self.project, object, &self.design(object).await?, change)
+    }
+
+    async fn apply_schema(
+        &self,
+        object: &Object,
+        change: &SchemaChange,
+        approved: &SchemaPreview,
+    ) -> Result<()> {
+        let preview = self.preview_schema(object, change).await?;
+        preview.check(approved)?;
+        for (index, statement) in preview.statements.iter().enumerate() {
+            if let Err(error) = self
+                .query(statement, object.location.as_deref(), &Operation::default())
+                .await
+            {
+                return Err(if index == 0 {
+                    error
+                } else {
+                    Failure::new(
+                        "partialSchemaChange",
+                        format!(
+                            "{index} statement(s) applied before BigQuery stopped: {}",
+                            error.message
+                        ),
+                    )
+                });
+            }
+        }
+        Ok(())
     }
 
     async fn browse(&self, object: &Object, options: Browse) -> Result<Page> {

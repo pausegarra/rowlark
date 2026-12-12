@@ -124,7 +124,7 @@ export function App() {
   }
 
   const closeFromMenu = useEffectEvent(() => {
-    if (dialog || (!loaded.current && !loadError)) return;
+    if (dialog || document.querySelector('dialog[open]') || (!loaded.current && !loadError)) return;
     if (active) {
       closeTab(active.id);
     } else if (tabData.length === 0) {
@@ -158,7 +158,7 @@ export function App() {
 
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || dialog) return;
+      if (!(event.metaKey || event.ctrlKey) || dialog || document.querySelector('dialog[open]')) return;
       const key = event.key.toLowerCase();
       if (key === 'k') {
         event.preventDefault();
