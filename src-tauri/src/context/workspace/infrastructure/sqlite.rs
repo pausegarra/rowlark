@@ -40,7 +40,7 @@ struct SqliteWriteTarget {
     rowid: Option<&'static str>,
 }
 
-fn sqlite_error(error: sqlx::Error) -> Failure {
+pub(super) fn sqlite_error(error: sqlx::Error) -> Failure {
     match error
         .as_database_error()
         .and_then(|error| error.code())
@@ -67,6 +67,42 @@ fn file_error(error: std::io::Error) -> Failure {
 }
 
 impl Sqlite {
+    async fn browse_columns(&self, object: &Object) -> Result<Vec<Column>> {
+        check_namespace(&object.namespace)?;
+        let metadata: Vec<(String, String, bool, bool)> = sqlx::query_as(
+            r#"SELECT name, type,
+               "notnull" = 0 AND NOT (pk > 0 AND upper(type) = 'INTEGER' AND NOT EXISTS (
+                   SELECT 1 FROM pragma_index_list(?1, 'main') WHERE origin = 'pk'
+               )), pk > 0
+               FROM pragma_table_xinfo(?1, 'main') WHERE hidden <> 1 ORDER BY cid"#,
+        )
+        .bind(&object.name)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(sqlite_error)?;
+        if metadata.is_empty() {
+            return Err(Failure::new(
+                "notFound",
+                "The table or view no longer exists.",
+            ));
+        }
+        let columns = metadata
+            .into_iter()
+            .map(|(name, data_type, nullable, primary)| Column {
+                name,
+                data_type: if data_type.is_empty() {
+                    "ANY".into()
+                } else {
+                    data_type
+                },
+                nullable,
+                primary,
+                description: None,
+            })
+            .collect();
+        Ok(columns)
+    }
+
     pub async fn connect(path: &str) -> Result<Self> {
         let path = Path::new(path);
         if !path.is_absolute()
@@ -293,57 +329,30 @@ impl Connector for Sqlite {
             .collect())
     }
 
-    async fn structure(&self, object: &Object) -> Result<Structure> {
-        check_namespace(&object.namespace)?;
-        let metadata: Vec<(String, String, bool, bool)> = sqlx::query_as(
-            r#"SELECT name, type,
-               "notnull" = 0 AND NOT (pk > 0 AND upper(type) = 'INTEGER' AND NOT EXISTS (
-                   SELECT 1 FROM pragma_index_list(?1, 'main') WHERE origin = 'pk'
-               )), pk > 0
-               FROM pragma_table_xinfo(?1, 'main') WHERE hidden <> 1 ORDER BY cid"#,
-        )
-        .bind(&object.name)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(sqlite_error)?;
-        if metadata.is_empty() {
-            return Err(Failure::new(
-                "notFound",
-                "The table or view no longer exists.",
-            ));
-        }
-        let indexes = sqlx::query_scalar(
-            "SELECT coalesce(sql, name) FROM main.sqlite_schema
-             WHERE type = 'index' AND tbl_name = ? ORDER BY name",
-        )
-        .bind(&object.name)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(sqlite_error)?;
-        let columns = metadata
-            .into_iter()
-            .map(|(name, data_type, nullable, primary)| Column {
-                name,
-                data_type: if data_type.is_empty() {
-                    "ANY".into()
-                } else {
-                    data_type
-                },
-                nullable,
-                primary,
-                description: None,
-            })
-            .collect();
-        Ok(Structure {
-            columns,
-            indexes,
-            description: None,
-        })
+    async fn design(&self, object: &Object) -> Result<Design> {
+        super::sqlite_design::design(&self.pool, object).await
+    }
+
+    async fn preview_schema(
+        &self,
+        object: &Object,
+        change: &SchemaChange,
+    ) -> Result<SchemaPreview> {
+        super::sqlite_design::preview(&self.pool, object, change).await
+    }
+
+    async fn apply_schema(
+        &self,
+        object: &Object,
+        change: &SchemaChange,
+        approved: &SchemaPreview,
+    ) -> Result<()> {
+        super::sqlite_design::apply(&self.pool, object, change, approved).await
     }
 
     async fn browse(&self, object: &Object, options: Browse) -> Result<Page> {
         let start = Instant::now();
-        let columns = self.structure(object).await?.columns;
+        let columns = self.browse_columns(object).await?;
         let target = self.write_target(object, &self.pool).await?;
         let projection = target
             .as_ref()

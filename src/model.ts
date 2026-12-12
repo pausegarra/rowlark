@@ -56,7 +56,14 @@ export function newProfile(engine: Engine = 'postgres'): Profile {
 export type Namespace = { name: string; location?: string | null };
 export type DbObject = { namespace: string; name: string; kind: string; location?: string | null };
 export type Column = { name: string; type: string; nullable: boolean; primary: boolean; description?: string | null };
-export type Structure = { columns: Column[]; indexes: string[]; description?: string | null };
+export type DesignColumn = Column & { defaultSql?: string | null; definition?: string | null; extra?: string | null };
+export type DesignItem = { id: string; name: string; kind: string; definition: string; editable: boolean; owner?: string };
+export type Structure = { columns: DesignColumn[]; indexes: DesignItem[]; constraints: DesignItem[];
+  description?: string | null; indexError?: string | null; editable: boolean; revision: string };
+export type SchemaSection = 'columns' | 'indexes' | 'constraints';
+export type ColumnSettings = { dataType: string; nullable: boolean; defaultSql: string; description: string; extra: string; usingSql: string };
+export type SchemaChange = { section: SchemaSection; original?: string; name: string; definition?: string; kind?: string; drop?: boolean; column?: ColumnSettings; revision: string };
+export type SchemaPreview = { statements: string[]; revision: string };
 export type Page = {
   columns: Column[];
   rows: Value[][];

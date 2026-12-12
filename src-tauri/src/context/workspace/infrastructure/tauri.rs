@@ -113,8 +113,38 @@ async fn objects(
 }
 
 #[tauri::command]
-async fn structure(state: State<'_, Workspace>, id: String, object: Object) -> Result<Structure> {
-    state.session(&id).await?.structure(&object).await
+async fn design(state: State<'_, Workspace>, id: String, object: Object) -> Result<Design> {
+    let mut design = state.session(&id).await?.design(&object).await?;
+    design.revision = design.revision();
+    Ok(design)
+}
+
+#[tauri::command]
+async fn preview_schema(
+    state: State<'_, Workspace>,
+    id: String,
+    object: Object,
+    change: SchemaChange,
+) -> Result<SchemaPreview> {
+    state
+        .session(&id)
+        .await?
+        .preview_schema(&object, &change)
+        .await
+}
+
+#[tauri::command]
+async fn apply_schema(
+    state: State<'_, Workspace>,
+    id: String,
+    object: Object,
+    change: SchemaChange,
+    preview: SchemaPreview,
+    confirmed: bool,
+) -> Result<()> {
+    state
+        .apply_schema(&id, &object, &change, &preview, confirmed)
+        .await
 }
 
 #[tauri::command]
@@ -336,7 +366,9 @@ pub fn start() {
             connect,
             disconnect,
             objects,
-            structure,
+            design,
+            preview_schema,
+            apply_schema,
             browse,
             mutate_row,
             run,
@@ -492,8 +524,8 @@ mod tests {
             .iter()
             .find(|object| object.name == "odd\" name")
             .unwrap();
-        let structure = session.structure(table).await.unwrap();
-        assert!(structure.columns[0].primary);
+        let structure = session.design(table).await.unwrap();
+        assert!(structure.columns[0].column.primary);
         assert_eq!(structure.indexes.len(), 1);
         let page = session
             .browse(

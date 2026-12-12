@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { Browse, DbObject, Estimate, Namespace, Page, Profile, RowChange, Structure } from './model';
+import type { Browse, DbObject, Estimate, Namespace, Page, Profile, RowChange, SchemaChange, SchemaPreview, Structure } from './model';
 import type { Value } from './data';
 
 type AppError = { code?: string; message?: string };
@@ -28,7 +28,11 @@ export const api = {
   connect: (id: string) => command<Namespace[]>('connect', { id }),
   disconnect: (id: string) => command<void>('disconnect', { id }),
   objects: (id: string, namespace: Namespace) => command<DbObject[]>('objects', { id, namespace }),
-  structure: (id: string, object: DbObject) => command<Structure>('structure', { id, object }),
+  structure: (id: string, object: DbObject) => command<Structure>('design', { id, object }),
+  previewSchema: (id: string, object: DbObject, change: SchemaChange) =>
+    command<SchemaPreview>('preview_schema', { id, object, change }),
+  applySchema: (id: string, object: DbObject, change: SchemaChange, preview: SchemaPreview) =>
+    command<void>('apply_schema', { id, object, change, preview, confirmed: true }),
   browse: (id: string, object: DbObject, options: Browse) => command<Page>('browse', { id, object, options }),
   mutateRow: (id: string, object: DbObject, key: string[], change: RowChange, confirmed: boolean) =>
     command<void>('mutate_row', { id, object, key, change, confirmed }),

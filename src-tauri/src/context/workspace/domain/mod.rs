@@ -1,3 +1,6 @@
+mod schema;
+pub use schema::*;
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -156,14 +159,6 @@ pub struct Column {
     pub description: Option<String>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Structure {
-    pub columns: Vec<Column>,
-    pub indexes: Vec<String>,
-    pub description: Option<String>,
-}
-
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
@@ -234,7 +229,15 @@ pub const QUERY_LIMIT: usize = 10_000;
 pub trait Connector: Send + Sync {
     async fn namespaces(&self) -> Result<Vec<Namespace>>;
     async fn objects(&self, namespace: &Namespace) -> Result<Vec<Object>>;
-    async fn structure(&self, object: &Object) -> Result<Structure>;
+    async fn design(&self, object: &Object) -> Result<Design>;
+    async fn preview_schema(&self, object: &Object, change: &SchemaChange)
+        -> Result<SchemaPreview>;
+    async fn apply_schema(
+        &self,
+        object: &Object,
+        change: &SchemaChange,
+        approved: &SchemaPreview,
+    ) -> Result<()>;
     async fn browse(&self, object: &Object, options: Browse) -> Result<Page>;
     async fn mutate_row(
         &self,
