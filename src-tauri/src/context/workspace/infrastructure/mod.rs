@@ -1,5 +1,7 @@
+mod approval;
 pub mod bigquery;
 mod bigquery_design;
+mod mcp;
 mod relational_design;
 mod row_write;
 mod schema_sql;
@@ -8,3 +10,4 @@ pub mod sqlite;
 mod sqlite_design;
 pub mod storage;
 pub mod tauri;
+mod tray;

@@ -33,17 +33,28 @@ pub struct Sql {
 
 pub(super) fn sql_error(error: sqlx::Error) -> Failure {
     if let Some(db) = error.as_database_error() {
+        use sqlx::mysql::MySqlDatabaseError;
+
+        if let Some(mysql) = db.try_downcast_ref::<MySqlDatabaseError>() {
+            let code = mysql.number();
+            let kind = match code {
+                1317 => "cancelled",
+                1045 | 1698 => "auth",
+                1044 | 1142 | 1143 | 1227 | 1370 | 1419 => "permission",
+                _ => "sql",
+            };
+            return Failure::new(kind, db.message()).with_database_code(code.to_string());
+        }
         let code = db.code();
         let kind = match code.as_deref() {
-            Some("57014" | "1317" | "70100") => "cancelled",
-            Some("28P01" | "28000" | "1045") => "auth",
-            Some("42501" | "42000") if db.message().to_lowercase().contains("denied") => {
-                "permission"
-            }
+            Some("57014") => "cancelled",
+            Some("28P01" | "28000") => "auth",
             Some("42501") => "permission",
             _ => "sql",
         };
-        return Failure::new(kind, db.message());
+        let mut failure = Failure::new(kind, db.message());
+        failure.database_code = code.map(|code| code.into_owned());
+        return failure;
     }
     Failure::new("network", error.to_string())
 }
@@ -1096,6 +1107,7 @@ mod tests {
         ] {
             connection.query(source, None, &run).await.unwrap();
         }
+        check_query_permission_denied(&connection, &target).await;
         let object = connection
             .objects(&namespace)
             .await
@@ -1212,6 +1224,39 @@ mod tests {
             Ok(page) if engine == Engine::Mysql => assert_eq!(page.rows, vec![vec![json!("1")]]),
             Ok(_) => panic!("PostgreSQL query continued after cancellation"),
         }
+    }
+
+    async fn check_query_permission_denied(connection: &Sql, target: &Profile) {
+        let run = Operation::default();
+        let (result, code) = if target.engine == Engine::Postgres {
+            (
+                connection
+                    .query("SET ROLE pg_read_all_data; UPDATE smoke_rows SET label = label", None, &run)
+                    .await,
+                "42501",
+            )
+        } else {
+            let suffix = uuid::Uuid::new_v4().simple().to_string();
+            let user = format!("test_{}", &suffix[..12]);
+            connection
+                .query(
+                    &format!("CREATE USER '{user}'@'%' IDENTIFIED BY 'rowlark-test'; GRANT SELECT ON rowlark.smoke_rows TO '{user}'@'%'"),
+                    None,
+                    &run,
+                )
+                .await
+                .unwrap();
+            let reader = Sql::connect(&Profile { user: user.clone(), ..target.clone() }, "rowlark-test")
+                .await
+                .unwrap();
+            let result = reader.query("UPDATE smoke_rows SET label = label", None, &run).await;
+            drop(reader);
+            connection.query(&format!("DROP USER '{user}'@'%'"), None, &run).await.unwrap();
+            (result, "1142")
+        };
+        let failure = result.err().expect("the database must reject the update");
+        assert_eq!(failure.code, "permission");
+        assert_eq!(failure.database_code.as_deref(), Some(code));
     }
 
     async fn exercise_design(connection: &Sql, object: &Object, engine: Engine) {

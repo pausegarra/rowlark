@@ -1,4 +1,9 @@
-use std::{collections::HashMap, sync::Arc};
+pub mod agent_queries;
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use async_trait::async_trait;
 use tokio::sync::{Mutex, RwLock};
@@ -18,7 +23,26 @@ pub trait OpenConnection: Send + Sync {
     async fn open(&self, profile: &Profile, password: &str) -> Result<Arc<dyn Connector>>;
 }
 
-type Sessions = HashMap<String, (Profile, Arc<dyn Connector>)>;
+struct Session {
+    profile: Profile,
+    connector: Arc<dyn Connector>,
+    desktop_open: bool,
+    agent_leases: HashSet<String>,
+}
+
+impl Session {
+    fn is_open(&self) -> bool {
+        self.desktop_open || !self.agent_leases.is_empty()
+    }
+}
+
+struct PendingConnection {
+    profile: Profile,
+    password: String,
+    connector: Arc<dyn Connector>,
+}
+
+type Sessions = HashMap<String, Session>;
 
 type Operations = HashMap<String, (Arc<dyn Connector>, Arc<Operation>)>;
 
@@ -82,24 +106,67 @@ impl Workspace {
         Ok(())
     }
 
-    pub async fn connect(&self, id: &str) -> Result<Vec<Namespace>> {
+    async fn prepare_connection(&self, id: &str) -> Result<PendingConnection> {
         let (profile, password) = self.profiles.get(id).await?;
-        let connector = self.opener.open(&profile, &password).await?;
-        let namespaces = connector.namespaces().await?;
+        let existing = self
+            .sessions
+            .read()
+            .await
+            .get(id)
+            .filter(|session| session.profile == profile)
+            .map(|session| session.connector.clone());
+        let connector = match existing {
+            Some(connector) => connector,
+            None => self.opener.open(&profile, &password).await?,
+        };
+        Ok(PendingConnection {
+            profile,
+            password,
+            connector,
+        })
+    }
+
+    async fn register_connection(
+        &self,
+        pending: PendingConnection,
+        register: impl FnOnce(&mut Session),
+    ) -> Result<()> {
         let mut sessions = self.sessions.write().await;
-        let (current_profile, current_password) = self.profiles.get(id).await?;
-        if profile != current_profile || password != current_password {
+        let (current_profile, current_password) = self.profiles.get(&pending.profile.id).await?;
+        if pending.profile != current_profile || pending.password != current_password {
             return Err(Failure::new(
                 "changed",
                 "The connection profile changed. Reconnect to continue.",
             ));
         }
-        sessions.insert(id.into(), (profile, connector));
+        let session = sessions
+            .entry(pending.profile.id.clone())
+            .or_insert_with(|| Session {
+                profile: pending.profile,
+                connector: pending.connector,
+                desktop_open: false,
+                agent_leases: HashSet::new(),
+            });
+        register(session);
+        Ok(())
+    }
+
+    pub async fn connect(&self, id: &str) -> Result<Vec<Namespace>> {
+        let pending = self.prepare_connection(id).await?;
+        let namespaces = pending.connector.namespaces().await?;
+        self.register_connection(pending, |session| session.desktop_open = true)
+            .await?;
         Ok(namespaces)
     }
 
     pub async fn disconnect(&self, id: &str) {
-        self.sessions.write().await.remove(id);
+        let mut sessions = self.sessions.write().await;
+        if let Some(session) = sessions.get_mut(id) {
+            session.desktop_open = false;
+            if !session.is_open() {
+                sessions.remove(id);
+            }
+        }
     }
 
     pub async fn session(&self, id: &str) -> Result<Arc<dyn Connector>> {
@@ -107,7 +174,8 @@ impl Workspace {
             .read()
             .await
             .get(id)
-            .map(|(_, connector)| connector.clone())
+            .filter(|session| session.desktop_open)
+            .map(|session| session.connector.clone())
             .ok_or_else(|| Failure::new("disconnected", "Connect to the database to continue."))
     }
 
@@ -142,10 +210,13 @@ impl Workspace {
     ) -> Result<()> {
         let session = {
             let sessions = self.sessions.read().await;
-            let (profile, session) = sessions.get(id).ok_or_else(|| {
-                Failure::new("disconnected", "Connect to the database to continue.")
-            })?;
-            if (profile.environment == "production" || matches!(change, RowChange::Delete))
+            let session = sessions
+                .get(id)
+                .filter(|session| session.desktop_open)
+                .ok_or_else(|| {
+                    Failure::new("disconnected", "Connect to the database to continue.")
+                })?;
+            if (session.profile.environment == "production" || matches!(change, RowChange::Delete))
                 && !confirmed
             {
                 return Err(Failure::new(
@@ -153,7 +224,7 @@ impl Workspace {
                     "Confirm the row change to continue.",
                 ));
             }
-            session.clone()
+            session.connector.clone()
         };
         session.mutate_row(object, key, change).await
     }
@@ -171,16 +242,19 @@ impl Workspace {
         }
         let session = {
             let sessions = self.sessions.read().await;
-            let (profile, session) = sessions.get(id).ok_or_else(|| {
-                Failure::new("disconnected", "Connect to the database to continue.")
-            })?;
-            if profile.environment == "production" && !confirmed {
+            let session = sessions
+                .get(id)
+                .filter(|session| session.desktop_open)
+                .ok_or_else(|| {
+                    Failure::new("disconnected", "Connect to the database to continue.")
+                })?;
+            if session.profile.environment == "production" && !confirmed {
                 return Err(Failure::new(
                     "confirmation",
                     "Confirm before running this query in production.",
                 ));
             }
-            session.clone()
+            session.connector.clone()
         };
         let operation = Arc::new(Operation::default());
         {
