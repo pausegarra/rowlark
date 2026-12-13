@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID},
-    AppHandle, Emitter, Manager, State, Wry,
+    AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry,
 };
 use tauri_plugin_dialog::DialogExt;
 
@@ -17,6 +17,7 @@ use super::{
     sql::Sql,
     sqlite::Sqlite,
     storage::FileProfiles,
+    tray,
 };
 
 #[derive(Default)]
@@ -30,13 +31,15 @@ impl OpenConnection for Connectors {
         match profile.engine {
             Engine::Bigquery => Ok(Arc::new(BigQuery::new(profile, self.adc.clone())?)),
             Engine::Sqlite => Ok(Arc::new(Sqlite::connect(&profile.sqlite_path).await?)),
-            Engine::Postgres | Engine::Mysql => Ok(Arc::new(Sql::connect(profile, password).await?)),
+            Engine::Postgres | Engine::Mysql => {
+                Ok(Arc::new(Sql::connect(profile, password).await?))
+            }
         }
     }
 }
 
 #[tauri::command]
-async fn profiles(state: State<'_, Workspace>) -> Result<Vec<Profile>> {
+async fn profiles(state: State<'_, Arc<Workspace>>) -> Result<Vec<Profile>> {
     state.list().await
 }
 
@@ -71,7 +74,7 @@ async fn pick_sqlite_file(app: AppHandle) -> Result<Option<String>> {
 
 #[tauri::command]
 async fn save_profile(
-    state: State<'_, Workspace>,
+    state: State<'_, Arc<Workspace>>,
     profile: Profile,
     password: Option<String>,
 ) -> Result<()> {
@@ -79,13 +82,13 @@ async fn save_profile(
 }
 
 #[tauri::command]
-async fn delete_profile(state: State<'_, Workspace>, id: String) -> Result<()> {
+async fn delete_profile(state: State<'_, Arc<Workspace>>, id: String) -> Result<()> {
     state.remove(&id).await
 }
 
 #[tauri::command]
 async fn test_profile(
-    state: State<'_, Workspace>,
+    state: State<'_, Arc<Workspace>>,
     profile: Profile,
     password: Option<String>,
 ) -> Result<()> {
@@ -93,19 +96,19 @@ async fn test_profile(
 }
 
 #[tauri::command]
-async fn connect(state: State<'_, Workspace>, id: String) -> Result<Vec<Namespace>> {
+async fn connect(state: State<'_, Arc<Workspace>>, id: String) -> Result<Vec<Namespace>> {
     state.connect(&id).await
 }
 
 #[tauri::command]
-async fn disconnect(state: State<'_, Workspace>, id: String) -> Result<()> {
+async fn disconnect(state: State<'_, Arc<Workspace>>, id: String) -> Result<()> {
     state.disconnect(&id).await;
     Ok(())
 }
 
 #[tauri::command]
 async fn objects(
-    state: State<'_, Workspace>,
+    state: State<'_, Arc<Workspace>>,
     id: String,
     namespace: Namespace,
 ) -> Result<Vec<Object>> {
@@ -113,7 +116,7 @@ async fn objects(
 }
 
 #[tauri::command]
-async fn design(state: State<'_, Workspace>, id: String, object: Object) -> Result<Design> {
+async fn design(state: State<'_, Arc<Workspace>>, id: String, object: Object) -> Result<Design> {
     let mut design = state.session(&id).await?.design(&object).await?;
     design.revision = design.revision();
     Ok(design)
@@ -121,7 +124,7 @@ async fn design(state: State<'_, Workspace>, id: String, object: Object) -> Resu
 
 #[tauri::command]
 async fn preview_schema(
-    state: State<'_, Workspace>,
+    state: State<'_, Arc<Workspace>>,
     id: String,
     object: Object,
     change: SchemaChange,
@@ -135,7 +138,7 @@ async fn preview_schema(
 
 #[tauri::command]
 async fn apply_schema(
-    state: State<'_, Workspace>,
+    state: State<'_, Arc<Workspace>>,
     id: String,
     object: Object,
     change: SchemaChange,
@@ -149,7 +152,7 @@ async fn apply_schema(
 
 #[tauri::command]
 async fn browse(
-    state: State<'_, Workspace>,
+    state: State<'_, Arc<Workspace>>,
     id: String,
     object: Object,
     options: Browse,
@@ -159,7 +162,7 @@ async fn browse(
 
 #[tauri::command]
 async fn mutate_row(
-    state: State<'_, Workspace>,
+    state: State<'_, Arc<Workspace>>,
     id: String,
     object: Object,
     key: Vec<String>,
@@ -173,7 +176,7 @@ async fn mutate_row(
 
 #[tauri::command]
 async fn run(
-    state: State<'_, Workspace>,
+    state: State<'_, Arc<Workspace>>,
     id: String,
     operation_id: String,
     sql: String,
@@ -186,13 +189,13 @@ async fn run(
 }
 
 #[tauri::command]
-async fn cancel(state: State<'_, Workspace>, operation_id: String) -> Result<()> {
+async fn cancel(state: State<'_, Arc<Workspace>>, operation_id: String) -> Result<()> {
     state.cancel(&operation_id).await
 }
 
 #[tauri::command]
 async fn estimate(
-    state: State<'_, Workspace>,
+    state: State<'_, Arc<Workspace>>,
     id: String,
     sql: String,
     location: Option<String>,
@@ -209,7 +212,7 @@ fn write_error(error: impl std::fmt::Display) -> Failure {
 }
 
 #[tauri::command]
-async fn copy_text(content: String) -> Result<()> {
+pub(super) async fn copy_text(content: String) -> Result<()> {
     use std::process::Stdio;
     use tokio::{io::AsyncWriteExt, process::Command};
 
@@ -346,14 +349,23 @@ pub fn start() {
             }
             _ => {}
         })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && window.hide().is_ok() {
+                    api.prevent_close();
+                }
+            }
+        })
         .setup(|app| {
             let folder = app.path().app_data_dir()?;
             let connectors = Connectors::default();
             app.manage(connectors.adc.clone());
-            app.manage(Workspace::new(
+            let workspace = Arc::new(Workspace::new(
                 Box::new(FileProfiles::new(&folder)),
                 Box::new(connectors),
             ));
+            app.manage(workspace.clone());
+            tray::install(app.handle(), &folder, workspace)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -377,8 +389,20 @@ pub fn start() {
             export_data,
             copy_text,
         ])
-        .run(tauri::generate_context!())
-        .expect("error starting Rowlark");
+        .build(tauri::generate_context!())
+        .expect("error starting Rowlark")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(
+                event,
+                RunEvent::Reopen {
+                    has_visible_windows: false,
+                    ..
+                }
+            ) {
+                tray::show_workspace(app);
+            }
+        });
 }
 
 #[cfg(test)]
@@ -402,6 +426,275 @@ mod tests {
             Box::new(FileProfiles::new(folder)),
             Box::new(Connectors::default()),
         )
+    }
+
+    #[tokio::test]
+    async fn mcp_opens_queries_and_releases_saved_connections() {
+        use super::super::mcp;
+        use reqwest::StatusCode;
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("mcp.sqlite");
+        std::fs::File::create(&path).unwrap();
+        let profile = sqlite_profile(&path);
+        let id = profile.id.clone();
+        let workspace = Arc::new(workspace(folder.path()));
+        workspace.save(profile, None).await.unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let token = "test-token";
+        let server_workspace = workspace.clone();
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                mcp::router(server_workspace, token, Arc::new(DenyApproval)),
+            )
+            .await
+            .unwrap();
+        });
+        let client = reqwest::Client::new();
+        let send = |body: Value| {
+            client
+                .post(&url)
+                .header("Accept", "application/json, text/event-stream")
+                .json(&body)
+        };
+        let initialize = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25", "capabilities": {},
+                "clientInfo": {"name": "rowlark-test", "version": "1"}
+            }
+        });
+        assert_eq!(
+            send(initialize.clone()).send().await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            send(initialize.clone())
+                .bearer_auth(token)
+                .header("Origin", "https://example.com")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            send(initialize.clone())
+                .bearer_auth(token)
+                .header("Host", "example.com")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        let initialized: Value = send(initialize)
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(initialized["result"]["serverInfo"]["name"], "Rowlark");
+        let protocol = initialized["result"]["protocolVersion"].as_str().unwrap();
+        let notification = send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+            .bearer_auth(token)
+            .header("MCP-Protocol-Version", protocol)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(notification.status(), StatusCode::ACCEPTED);
+
+        let rpc = async |method: &str, params: Value| -> Value {
+            let response: Value = send(json!({
+                "jsonrpc": "2.0", "id": 2, "method": method, "params": params
+            }))
+            .bearer_auth(token)
+            .header("MCP-Protocol-Version", protocol)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+            assert!(response["error"].is_null(), "{response}");
+            response["result"].clone()
+        };
+        let call = async |name: &str, arguments: Value| {
+            rpc("tools/call", json!({"name": name, "arguments": arguments})).await
+        };
+        let tools = rpc("tools/list", json!({})).await;
+        let names: Vec<_> = tools["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        for name in [
+            "list_connections",
+            "open_connection",
+            "execute_query",
+            "close_connection",
+        ] {
+            assert!(names.contains(&name), "missing tool {name}");
+        }
+        let list = call("list_connections", json!({})).await;
+        assert_eq!(
+            list["structuredContent"]["connections"],
+            json!([
+                {"id": id, "name": "Local fixture", "engine": "sqlite", "environment": "local", "isOpen": false}
+            ])
+        );
+        let before_open = call(
+            "execute_query",
+            json!({"connectionId": id, "sql": "SELECT 1"}),
+        )
+        .await;
+        assert_eq!(
+            before_open["structuredContent"]["error"]["code"],
+            "disconnected"
+        );
+        let unknown = call("open_connection", json!({"connectionId": "missing"})).await;
+        assert_eq!(unknown["structuredContent"]["error"]["code"], "notFound");
+
+        let open = async || {
+            let opened = call("open_connection", json!({"connectionId": id})).await;
+            assert_eq!(opened["structuredContent"]["connectionId"], id);
+            opened["structuredContent"]["leaseId"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let close = async |lease: &str| {
+            let result = call(
+                "close_connection",
+                json!({"connectionId": id, "leaseId": lease}),
+            )
+            .await;
+            result["structuredContent"]["isOpen"].as_bool().unwrap()
+        };
+        let (lease, other_lease) = tokio::join!(open(), open());
+        assert_ne!(lease, other_lease);
+        let unowned = call(
+            "execute_query",
+            json!({"connectionId": id, "sql": "SELECT 1"}),
+        )
+        .await;
+        assert_eq!(
+            unowned["structuredContent"]["error"]["code"],
+            "disconnected"
+        );
+        assert!(workspace.session(&id).await.is_err());
+        let list = call("list_connections", json!({})).await;
+        assert_eq!(list["structuredContent"]["connections"][0]["isOpen"], true);
+
+        let query = async |sql: &str| {
+            call(
+                "execute_query",
+                json!({"connectionId": id, "sql": sql, "leaseId": lease}),
+            )
+            .await
+        };
+        let page = query(
+            "CREATE TABLE sample (n INTEGER); INSERT INTO sample VALUES (42); SELECT n FROM sample",
+        )
+        .await;
+        assert_eq!(page["structuredContent"]["rows"], json!([[42]]));
+        assert_eq!(page["structuredContent"]["columns"][0]["name"], "n");
+
+        let bad_sql = query("SELECT * FROM missing_table").await;
+        assert_eq!(bad_sql["isError"], true);
+        assert_eq!(bad_sql["structuredContent"]["error"]["code"], "sql");
+        assert!(bad_sql["structuredContent"]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no such table"));
+
+        let denied = query("PRAGMA query_only = ON; INSERT INTO sample VALUES (7)").await;
+        assert_eq!(denied["isError"], true);
+        assert_eq!(denied["structuredContent"]["error"]["code"], "permission");
+        assert_eq!(denied["structuredContent"]["error"]["databaseCode"], "8");
+
+        assert!(close(&other_lease).await);
+        assert!(close(&other_lease).await);
+        let still_open = query("SELECT n FROM sample").await;
+        assert_eq!(still_open["structuredContent"]["rows"], json!([[42]]));
+        assert!(!close(&lease).await);
+        let disconnected = query("SELECT 1").await;
+        assert_eq!(
+            disconnected["structuredContent"]["error"]["code"],
+            "disconnected"
+        );
+
+        workspace.connect(&id).await.unwrap();
+        let desktop = call(
+            "execute_query",
+            json!({"connectionId": id, "sql": "SELECT n FROM sample"}),
+        )
+        .await;
+        assert_eq!(desktop["structuredContent"]["rows"], json!([[42]]));
+        let lease = open().await;
+        assert!(close(&lease).await, "desktop still owns its open session");
+        assert!(workspace.session(&id).await.is_ok());
+        let expired = call(
+            "execute_query",
+            json!({"connectionId": id, "sql": "SELECT 1", "leaseId": lease}),
+        )
+        .await;
+        assert_eq!(
+            expired["structuredContent"]["error"]["code"],
+            "disconnected"
+        );
+
+        let lease = open().await;
+        workspace.disconnect(&id).await;
+        assert!(workspace.session(&id).await.is_err());
+        let connected = call(
+            "execute_query",
+            json!({"connectionId": id, "sql": "SELECT n FROM sample", "leaseId": lease}),
+        )
+        .await;
+        assert_eq!(connected["structuredContent"]["rows"], json!([[42]]));
+        assert!(!close(&lease).await);
+
+        let mut production = sqlite_profile(&path);
+        production.environment = "production".into();
+        let production_id = production.id.clone();
+        workspace.save(production, None).await.unwrap();
+        let production_open = call("open_connection", json!({"connectionId": production_id})).await;
+        let production_lease = production_open["structuredContent"]["leaseId"]
+            .as_str()
+            .unwrap();
+        let declined = call(
+            "execute_query",
+            json!({
+                "connectionId": production_id, "leaseId": production_lease, "sql": "SELECT 1", "confirmed": true
+            }),
+        )
+        .await;
+        assert_eq!(declined["isError"], true);
+        assert_eq!(
+            declined["structuredContent"]["error"]["code"],
+            "confirmation"
+        );
+        server.abort();
+    }
+
+    struct DenyApproval;
+
+    #[async_trait]
+    impl super::super::super::application::agent_queries::ApproveAgentQuery for DenyApproval {
+        async fn approve(&self, _: &Profile, _: &str, _: Option<&str>) -> bool {
+            false
+        }
     }
 
     #[tokio::test]

@@ -29,4 +29,20 @@ Choose **New connection** to get started.
 
 Export the current table page or the rows loaded by a query as CSV or JSON. The SQL editor keeps up to 10,000 rows per run. When running multiple statements together in PostgreSQL or MySQL, Rowlark shows the last available result set.
 
+## Connect an MCP client
+
+1. In the macOS menu bar, click the Rowlark icon and choose **Copy MCP configuration**.
+2. Add the copied configuration to your MCP client. Use Streamable HTTP at `http://127.0.0.1:17345/mcp` and the copied `Authorization` header if your client uses a different config format. Keep the token out of shared configuration and version control.
+
+An agent can use a saved connection with the Rowlark window closed.
+
+1. Call `list_connections` to find the connection ID and its `isOpen` status.
+2. Call `open_connection` with `connectionId`. Rowlark opens the saved profile or reuses its open session and returns a `leaseId`.
+3. Call `execute_query` with `connectionId`, `leaseId`, and `sql`. BigQuery also accepts an optional `location`.
+4. Call `close_connection` with the same `connectionId` and `leaseId` when done, including after query errors. The last lease closes the connection if the desktop is also disconnected. Leases stay active until released or Rowlark quits, including when a client exits early.
+
+SQL runs with the connection's database permissions. Production queries prompt for approval in Rowlark. Errors include a category, the database message, and the native code when available.
+
+Closing the window keeps the app, its connections, and the local MCP server running. Use **Open Rowlark** to restore the window or **Quit Rowlark** to stop the server. After restarting Rowlark, call `open_connection` again to obtain a new lease.
+
 The geometric lavender feather icon was generated with ImageGen from the project's visual reference. [View the app icon](src/assets/generated/rowlark-icon.png)

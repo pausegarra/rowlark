@@ -12,6 +12,8 @@ pub type Result<T> = std::result::Result<T, Failure>;
 pub struct Failure {
     pub code: &'static str,
     pub message: String,
+    #[serde(rename = "databaseCode", skip_serializing_if = "Option::is_none")]
+    pub database_code: Option<String>,
 }
 
 impl Failure {
@@ -19,7 +21,13 @@ impl Failure {
         Self {
             code,
             message: message.into(),
+            database_code: None,
         }
+    }
+
+    pub fn with_database_code(mut self, code: impl Into<String>) -> Self {
+        self.database_code = Some(code.into());
+        self
     }
 }
 

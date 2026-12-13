@@ -41,15 +41,18 @@ struct SqliteWriteTarget {
 }
 
 pub(super) fn sqlite_error(error: sqlx::Error) -> Failure {
-    match error
-        .as_database_error()
-        .and_then(|error| error.code())
-        .as_deref()
-    {
-        Some("9") => Failure::new("cancelled", "Query canceled."),
-        Some("26") => Failure::new("validation", "This file is not a SQLite database."),
-        _ => Failure::new("sql", error.to_string()),
-    }
+    let Some(db) = error.as_database_error() else {
+        return Failure::new("sql", error.to_string());
+    };
+    let code = db.code().unwrap_or_default();
+    let failure = match code.parse::<u32>().ok().map(|code| code & 0xff) {
+        Some(9) => Failure::new("cancelled", "Query canceled."),
+        Some(26) => Failure::new("validation", "This file is not a SQLite database."),
+        // SQLITE_PERM, SQLITE_READONLY (including extended codes), SQLITE_AUTH.
+        Some(3 | 8 | 23) => Failure::new("permission", db.message()),
+        _ => Failure::new("sql", db.message()),
+    };
+    failure.with_database_code(code.into_owned())
 }
 
 fn file_error(error: std::io::Error) -> Failure {

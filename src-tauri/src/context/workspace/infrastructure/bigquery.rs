@@ -213,7 +213,7 @@ fn error_from_response(status: StatusCode, response: &Value) -> Failure {
         (_, "bytesBilledLimitExceeded") => "budget",
         (_, "stopped") => "cancelled",
         (StatusCode::UNAUTHORIZED, _) => "adc",
-        (StatusCode::FORBIDDEN, _) => "permission",
+        (StatusCode::FORBIDDEN, _) | (_, "accessDenied" | "permissionDenied") => "permission",
         (StatusCode::NOT_FOUND, _) => "notFound",
         (_, "invalidQuery") => "sql",
         (status, _) if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS => {
@@ -227,6 +227,11 @@ fn error_from_response(status: StatusCode, response: &Value) -> Failure {
             .as_str()
             .unwrap_or("BigQuery rejected the operation."),
     )
+    .with_database_code(if reason.is_empty() {
+        status.as_u16().to_string()
+    } else {
+        reason.to_owned()
+    })
 }
 
 impl BigQuery {
@@ -738,6 +743,19 @@ mod tests {
         assert!(!expired_credentials(&std::io::Error::other(
             "connection reset"
         )));
+    }
+
+    #[test]
+    fn categorizes_access_denied_from_a_completed_job() {
+        let error = error_from_response(
+            StatusCode::BAD_REQUEST,
+            &json!({"error": {
+                "message": "Access Denied: missing bigquery.tables.getData",
+                "errors": [{"reason": "accessDenied"}]
+            }}),
+        );
+        assert_eq!(error.code, "permission");
+        assert_eq!(error.message, "Access Denied: missing bigquery.tables.getData");
     }
 
     #[test]
