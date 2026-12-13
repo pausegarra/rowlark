@@ -1,19 +1,19 @@
 ---
 name: rowlark-mcp
-description: Usar siempre que una tarea requiera acceder a datos de bases de datos del usuario, incluidas consultas SQL, comprobaciones, análisis, inspección de tablas o cambios autorizados.
+description: Use whenever a task requires access to the user's databases, including SQL queries, checks, analysis, table inspection, or authorized changes.
 ---
 
-# Acceso a datos con RowLark
+# Database access with RowLark
 
-Usa siempre el MCP de RowLark como única vía de acceso a las bases de datos del usuario. Si el MCP falta, está caído o rechaza la autenticación, informa del bloqueo y pide que se abra RowLark o se configure el cliente con **Copy MCP configuration**. Mantén el acceso detenido hasta que el MCP esté disponible, aunque haya credenciales, herramientas SQL directas u otros conectores.
+Use the RowLark MCP server as the sole way to access the user's databases. If the server is missing, unavailable, or rejects authentication, report the blocker and ask the user to open RowLark or configure the client using **Copy MCP configuration**. Wait until the MCP server is available before accessing the database, even if credentials, direct SQL tools, or other connectors are available.
 
-## Conexión y consulta
+## Connect and run queries
 
-1. Llama a `list_connections`. Identifica la conexión por su ID o por un nombre y entorno que encajen inequívocamente con la petición. Si falta contexto o hay varias opciones válidas, muestra sus nombres y entornos y pregunta al usuario cuál usar. Espera la respuesta antes de abrir una conexión o ejecutar SQL. El campo `isOpen` indica si ya hay una sesión abierta.
-2. Llama a `open_connection` con `connectionId` y guarda el `leaseId` devuelto. RowLark abre el perfil guardado o reutiliza la sesión que ya esté abierta.
-3. Llama a `execute_query` con `connectionId`, `leaseId` y `sql`. Para BigQuery, pasa `location` si la consulta requiere una ubicación distinta de la configurada. Usa SQL de lectura para consultas de datos. Limita las escrituras y los cambios de esquema a lo que haya autorizado el usuario. En producción, espera la confirmación local que solicita RowLark.
-4. Llama a `close_connection` con el mismo `connectionId` y `leaseId` al terminar, incluso si falla o se cancela la consulta. Libera solo los leases que hayas adquirido.
+1. Call `list_connections`. Identify the connection by its ID or by a name and environment that clearly match the request. If context is missing or several connections match, show their names and environments and ask the user which one to use. Wait for the answer before opening a connection or running SQL. The `isOpen` field indicates whether a session is already open.
+2. Call `open_connection` with `connectionId` and keep the returned `leaseId`. RowLark opens the saved profile or reuses the existing session.
+3. Call `execute_query` with `connectionId`, `leaseId`, and `sql`. For BigQuery, pass `location` if the query requires a location other than the configured one. Use read-only SQL when retrieving data. Limit writes and schema changes to what the user has authorized. For production queries, wait for the local confirmation requested by RowLark.
+4. Call `close_connection` with the same `connectionId` and `leaseId` when finished, even if the query fails or is canceled. Release only leases you acquired.
 
-## Resultados y errores
+## Results and errors
 
-Si el MCP devuelve un error, informa de la causa y, para permisos, incluye el mensaje y el `databaseCode` cuando estén disponibles. Respeta los permisos del perfil y las decisiones de aprobación. Si el resultado lleva `hasMore: true`, indica que las filas devueltas son parciales.
+If the MCP server returns an error, report the cause. For permission errors, include the message and `databaseCode` when available. Respect profile permissions and approval decisions. If the result includes `hasMore: true`, say that the response contains only some of the rows.
