@@ -5,7 +5,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   Bookmark, ChevronRight, Circle, Database, History, Layers3, LoaderCircle, PanelLeft, Plus, Settings2, SquareTerminal, Table2, X,
 } from 'lucide-react';
-import { api, errorMessage } from './api';
+import { api, errorCode, errorMessage } from './api';
 import icon from './assets/generated/rowlark-icon.png';
 import { ConnectionDialog } from './components/ConnectionDialog';
 import { Explorer, type Catalog } from './components/Explorer';
@@ -212,13 +212,13 @@ export function App() {
     setCatalog(current => Object.fromEntries(Object.entries(current).filter(([key]) => JSON.parse(key)[0] !== id)));
   }
 
-  function profileSaved(profile: Profile) {
+  function profileSaved(profile: Profile, cleanupWarning: string | null) {
     setProfiles(current => [...current.filter(item => item.id !== profile.id), profile]);
     clearConnection(profile.id);
     setFocusId(profile.id);
     setShowSidebar(true);
     setDialog(undefined);
-    notify('Connection saved.');
+    notify(cleanupWarning ?? 'Connection saved.');
     void connect(profile.id);
   }
 
@@ -226,7 +226,7 @@ export function App() {
     setDialogBusy(true);
     setDialogError('');
     try {
-      await api.remove(profile.id);
+      const cleanupWarning = await api.remove(profile.id);
       setProfiles(current => current.filter(item => item.id !== profile.id));
       clearConnection(profile.id);
       setTabData(current => current.filter(tab => tab.connectionId !== profile.id));
@@ -234,7 +234,7 @@ export function App() {
       setHistory(current => current.filter(query => query.connectionId !== profile.id));
       if (focusId === profile.id) setFocusId('');
       setDialog(undefined);
-      notify('Connection deleted.');
+      notify(cleanupWarning ?? 'Connection deleted.');
     } catch (error) { setDialogError(errorMessage(error)); }
     finally { setDialogBusy(false); }
   }
@@ -352,8 +352,12 @@ export function App() {
         {connections[dialog.profile.id]?.phase === 'online' && <button className="manage-action" disabled={dialogBusy || managedBusy} onClick={() => {
           const { id } = dialog.profile;
           setDialogBusy(true);
-          void api.disconnect(id).then(() => { clearConnection(id); closeDialog(); }, error => setDialogError(errorMessage(error))).finally(() => setDialogBusy(false));
-        }}>Disconnect <ChevronRight size={16} /></button>}
+          void api.disconnect(id).then(() => { clearConnection(id); closeDialog(); }, error => {
+            if (errorCode(error) === 'afterDisconnect') clearConnection(id);
+            setDialogError(errorMessage(error));
+          }).finally(() => setDialogBusy(false));
+        }}>{dialogBusy ? 'Disconnecting…' : 'Disconnect'} {dialogBusy
+          ? <LoaderCircle size={16} className="spin" /> : <ChevronRight size={16} />}</button>}
         <button className="manage-action destructive" disabled={dialogBusy || managedBusy} onClick={() => setDialog({ kind: 'delete', profile: dialog.profile })}>Delete profile <ChevronRight size={16} /></button>
       </div>
     </Dialog>}

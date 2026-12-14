@@ -65,6 +65,20 @@ pub struct Ssh {
     pub identity_file: String,
 }
 
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ConnectionHooks {
+    pub before_connect: String,
+    pub after_disconnect: String,
+    pub keep_running: bool,
+}
+
+impl ConnectionHooks {
+    pub fn is_empty(&self) -> bool {
+        self.before_connect.trim().is_empty() && self.after_disconnect.trim().is_empty()
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
@@ -86,6 +100,8 @@ pub struct Profile {
     pub max_bytes_billed: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sqlite_path: String,
+    #[serde(default, skip_serializing_if = "ConnectionHooks::is_empty")]
+    pub hooks: ConnectionHooks,
 }
 
 impl Profile {

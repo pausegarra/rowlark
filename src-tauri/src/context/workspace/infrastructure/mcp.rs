@@ -106,12 +106,11 @@ impl RowlarkMcp {
         &self,
         Parameters(input): Parameters<CloseConnection>,
     ) -> CallToolResult {
-        let is_open = self
-            .workspace
-            .close_agent_connection(&input.connection_id, &input.lease_id)
-            .await;
-        CallToolResult::structured(
-            json!({ "connectionId": input.connection_id, "isOpen": is_open }),
+        tool_result(
+            self.workspace
+                .close_agent_connection(&input.connection_id, &input.lease_id)
+                .await
+                .map(|is_open| json!({ "connectionId": input.connection_id, "isOpen": is_open })),
         )
     }
 

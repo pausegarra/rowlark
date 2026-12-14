@@ -5,6 +5,7 @@ export type Tls = 'disabled' | 'preferred' | 'required' | 'verified';
 export type Environment = 'local' | 'development' | 'staging' | 'production';
 
 export type Ssh = { host: string; port: number; user: string; identityFile: string };
+export type ConnectionHooks = { beforeConnect: string; afterDisconnect: string; keepRunning: boolean };
 export type Profile = {
   id: string;
   name: string;
@@ -23,6 +24,7 @@ export type Profile = {
   location: string;
   maxBytesBilled: string;
   sqlitePath?: string;
+  hooks?: ConnectionHooks;
 };
 
 export const engineNames: Record<Engine, string> = { postgres: 'PostgreSQL', mysql: 'MySQL', bigquery: 'BigQuery', sqlite: 'SQLite' };

@@ -1,6 +1,7 @@
 mod approval;
 pub mod bigquery;
 mod bigquery_design;
+mod connection_commands;
 mod mcp;
 mod relational_design;
 mod row_write;

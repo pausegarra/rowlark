@@ -2,11 +2,11 @@ pub mod agent_queries;
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
 use async_trait::async_trait;
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{watch, Mutex, OwnedMutexGuard, RwLock, RwLockReadGuard};
 
 use super::domain::*;
 
@@ -21,11 +21,24 @@ pub trait Profiles: Send + Sync {
 #[async_trait]
 pub trait OpenConnection: Send + Sync {
     async fn open(&self, profile: &Profile, password: &str) -> Result<Arc<dyn Connector>>;
+    async fn before_connect(
+        &self,
+        profile: &Profile,
+        shutdown: watch::Receiver<bool>,
+    ) -> Result<Option<Box<dyn RunningCommand>>>;
+    async fn after_disconnect(&self, profile: &Profile) -> Result<()>;
+}
+
+#[async_trait]
+pub trait RunningCommand: Send + Sync {
+    fn is_running(&self) -> bool;
+    async fn stop(self: Box<Self>);
 }
 
 struct Session {
     profile: Profile,
     connector: Arc<dyn Connector>,
+    process: Option<Box<dyn RunningCommand>>,
     desktop_open: bool,
     agent_leases: HashSet<String>,
 }
@@ -34,12 +47,20 @@ impl Session {
     fn is_open(&self) -> bool {
         self.desktop_open || !self.agent_leases.is_empty()
     }
-}
 
-struct PendingConnection {
-    profile: Profile,
-    password: String,
-    connector: Arc<dyn Connector>,
+    fn check_process(&self) -> Result<()> {
+        if self
+            .process
+            .as_ref()
+            .is_some_and(|process| !process.is_running())
+        {
+            return Err(Failure::new(
+                "beforeConnect",
+                "The background command stopped. Disconnect, then reconnect to restart it.",
+            ));
+        }
+        Ok(())
+    }
 }
 
 type Sessions = HashMap<String, Session>;
@@ -50,6 +71,9 @@ pub struct Workspace {
     profiles: Box<dyn Profiles>,
     opener: Box<dyn OpenConnection>,
     sessions: RwLock<Sessions>,
+    lifecycle: Mutex<HashMap<String, Weak<Mutex<()>>>>,
+    lifecycle_gate: RwLock<()>,
+    shutdown_requested: watch::Sender<bool>,
     in_flight: RwLock<Operations>,
     schema_change: Mutex<()>,
 }
@@ -60,6 +84,9 @@ impl Workspace {
             profiles,
             opener,
             sessions: RwLock::default(),
+            lifecycle: Mutex::default(),
+            lifecycle_gate: RwLock::default(),
+            shutdown_requested: watch::Sender::new(false),
             in_flight: RwLock::default(),
             schema_change: Mutex::default(),
         }
@@ -69,26 +96,58 @@ impl Workspace {
         self.profiles.list().await
     }
 
-    pub async fn save(&self, profile: Profile, password: Option<String>) -> Result<()> {
+    async fn lock_connection(
+        &self,
+        id: &str,
+    ) -> Result<(RwLockReadGuard<'_, ()>, OwnedMutexGuard<()>)> {
+        let lifecycle_gate = self.lifecycle_gate.read().await;
+        let lock = {
+            let mut lifecycle = self.lifecycle.lock().await;
+            lifecycle.retain(|_, lock| lock.strong_count() > 0);
+            match lifecycle.get(id).and_then(Weak::upgrade) {
+                Some(lock) => lock,
+                None => {
+                    let lock = Arc::new(Mutex::new(()));
+                    lifecycle.insert(id.to_owned(), Arc::downgrade(&lock));
+                    lock
+                }
+            }
+        };
+        let guard = lock.lock_owned().await;
+        if *self.shutdown_requested.borrow() {
+            return Err(Failure::new("shutdown", "Rowlark is quitting."));
+        }
+        Ok((lifecycle_gate, guard))
+    }
+
+    pub async fn save(&self, profile: Profile, password: Option<String>) -> Result<Option<String>> {
         profile.validate()?;
-        if profile.engine == Engine::Sqlite {
+        let id = profile.id.clone();
+        let _lock = self.lock_connection(&id).await?;
+        if profile.engine == Engine::Sqlite && profile.hooks.before_connect.trim().is_empty() {
             self.opener.open(&profile, "").await?;
         }
-        let mut sessions = self.sessions.write().await;
-        self.profiles.save(profile.clone(), password).await?;
-        sessions.remove(&profile.id);
-        Ok(())
+        self.profiles.save(profile, password).await?;
+        Ok(self.invalidate_connection(&id).await)
     }
 
-    pub async fn remove(&self, id: &str) -> Result<()> {
-        let mut sessions = self.sessions.write().await;
+    pub async fn remove(&self, id: &str) -> Result<Option<String>> {
+        let _lock = self.lock_connection(id).await?;
         self.profiles.remove(id).await?;
-        sessions.remove(id);
-        Ok(())
+        Ok(self.invalidate_connection(id).await)
     }
 
-    pub async fn test(&self, profile: Profile, password: Option<String>) -> Result<()> {
+    async fn invalidate_connection(&self, id: &str) -> Option<String> {
+        let session = self.sessions.write().await.remove(id);
+        self.close_session(session)
+            .await
+            .err()
+            .map(|error| error.message)
+    }
+
+    pub async fn test(&self, profile: Profile, password: Option<String>) -> Result<bool> {
         profile.validate()?;
+        let _lock = self.lock_connection(&profile.id).await?;
         let existing = match (profile.engine.uses_password(), password) {
             (false, _) => String::new(),
             (true, Some(password)) => password,
@@ -98,85 +157,156 @@ impl Workspace {
                 Err(error) => return Err(error),
             },
         };
-        self.opener
-            .open(&profile, &existing)
-            .await?
-            .namespaces()
+        let reuse_hooks = {
+            let sessions = self.sessions.read().await;
+            let reusable = sessions.get(&profile.id).filter(|session| {
+                !session.profile.hooks.is_empty()
+                    && session.profile.hooks.before_connect == profile.hooks.before_connect
+                    && session.profile.hooks.keep_running == profile.hooks.keep_running
+                    && (!profile.hooks.keep_running
+                        || (session.profile.engine == profile.engine
+                            && session.profile.host == profile.host
+                            && session.profile.port == profile.port
+                            && session.profile.ssh == profile.ssh))
+            });
+            reusable.map(Session::check_process).transpose()?.is_some()
+        };
+        if reuse_hooks {
+            self.opener
+                .open(&profile, &existing)
+                .await?
+                .namespaces()
+                .await?;
+            return Ok(true);
+        }
+        let session = self.open_session(profile, &existing).await?;
+        let result = session.connector.namespaces().await;
+        let cleanup = self.close_session(Some(session)).await;
+        with_cleanup(result.map(|_| false), cleanup)
+    }
+
+    async fn open_session(&self, profile: Profile, password: &str) -> Result<Session> {
+        let process = self
+            .opener
+            .before_connect(&profile, self.shutdown_requested.subscribe())
             .await?;
+        let connector = match self.opener.open(&profile, password).await {
+            Ok(connector) => connector,
+            Err(error) => {
+                return with_cleanup(Err(error), self.cleanup(&profile, process).await);
+            }
+        };
+        Ok(Session {
+            profile,
+            connector,
+            process,
+            desktop_open: false,
+            agent_leases: HashSet::new(),
+        })
+    }
+
+    async fn cleanup(
+        &self,
+        profile: &Profile,
+        process: Option<Box<dyn RunningCommand>>,
+    ) -> Result<()> {
+        let result = self.opener.after_disconnect(profile).await;
+        if let Some(process) = process {
+            process.stop().await;
+        }
+        result
+    }
+
+    async fn close_session(&self, session: Option<Session>) -> Result<()> {
+        if let Some(Session {
+            profile,
+            connector,
+            process,
+            ..
+        }) = session
+        {
+            drop(connector);
+            self.cleanup(&profile, process).await?;
+        }
         Ok(())
     }
 
-    async fn prepare_connection(&self, id: &str) -> Result<PendingConnection> {
-        let (profile, password) = self.profiles.get(id).await?;
+    pub async fn connect(&self, id: &str) -> Result<Vec<Namespace>> {
+        let _lock = self.lock_connection(id).await?;
         let existing = self
             .sessions
             .read()
             .await
             .get(id)
-            .filter(|session| session.profile == profile)
-            .map(|session| session.connector.clone());
-        let connector = match existing {
-            Some(connector) => connector,
-            None => self.opener.open(&profile, &password).await?,
-        };
-        Ok(PendingConnection {
-            profile,
-            password,
-            connector,
-        })
-    }
-
-    async fn register_connection(
-        &self,
-        pending: PendingConnection,
-        register: impl FnOnce(&mut Session),
-    ) -> Result<()> {
-        let mut sessions = self.sessions.write().await;
-        let (current_profile, current_password) = self.profiles.get(&pending.profile.id).await?;
-        if pending.profile != current_profile || pending.password != current_password {
-            return Err(Failure::new(
-                "changed",
-                "The connection profile changed. Reconnect to continue.",
-            ));
+            .map(|session| {
+                session.check_process()?;
+                Ok(session.connector.clone())
+            })
+            .transpose()?;
+        if let Some(connector) = existing {
+            let namespaces = connector.namespaces().await?;
+            self.sessions
+                .write()
+                .await
+                .get_mut(id)
+                .unwrap()
+                .desktop_open = true;
+            return Ok(namespaces);
         }
-        let session = sessions
-            .entry(pending.profile.id.clone())
-            .or_insert_with(|| Session {
-                profile: pending.profile,
-                connector: pending.connector,
-                desktop_open: false,
-                agent_leases: HashSet::new(),
-            });
-        register(session);
-        Ok(())
-    }
-
-    pub async fn connect(&self, id: &str) -> Result<Vec<Namespace>> {
-        let pending = self.prepare_connection(id).await?;
-        let namespaces = pending.connector.namespaces().await?;
-        self.register_connection(pending, |session| session.desktop_open = true)
-            .await?;
+        let (profile, password) = self.profiles.get(id).await?;
+        let mut session = self.open_session(profile, &password).await?;
+        let namespaces = match session.connector.namespaces().await {
+            Ok(namespaces) => namespaces,
+            Err(error) => return with_cleanup(Err(error), self.close_session(Some(session)).await),
+        };
+        session.desktop_open = true;
+        self.sessions.write().await.insert(id.to_owned(), session);
         Ok(namespaces)
     }
 
-    pub async fn disconnect(&self, id: &str) {
+    pub async fn disconnect(&self, id: &str) -> Result<()> {
+        let _lock = self.lock_connection(id).await?;
+        let session = self
+            .release_connection(id, |session| session.desktop_open = false)
+            .await;
+        self.close_session(session).await
+    }
+
+    async fn release_connection(
+        &self,
+        id: &str,
+        release: impl FnOnce(&mut Session),
+    ) -> Option<Session> {
         let mut sessions = self.sessions.write().await;
-        if let Some(session) = sessions.get_mut(id) {
-            session.desktop_open = false;
-            if !session.is_open() {
-                sessions.remove(id);
-            }
+        let session = sessions.get_mut(id)?;
+        release(session);
+        if session.is_open() {
+            None
+        } else {
+            sessions.remove(id)
         }
     }
 
+    pub async fn shutdown(&self) {
+        self.shutdown_requested.send_replace(true);
+        let _gate = self.lifecycle_gate.write().await;
+        let sessions = std::mem::take(&mut *self.sessions.write().await);
+        futures_util::future::join_all(sessions.into_values().map(|session| async {
+            if let Err(error) = self.close_session(Some(session)).await {
+                eprintln!("{}", error.message);
+            }
+        }))
+        .await;
+    }
+
     pub async fn session(&self, id: &str) -> Result<Arc<dyn Connector>> {
-        self.sessions
-            .read()
-            .await
+        let sessions = self.sessions.read().await;
+        let session = sessions
             .get(id)
             .filter(|session| session.desktop_open)
-            .map(|session| session.connector.clone())
-            .ok_or_else(|| Failure::new("disconnected", "Connect to the database to continue."))
+            .ok_or_else(|| Failure::new("disconnected", "Connect to the database to continue."))?;
+        session.check_process()?;
+        Ok(session.connector.clone())
     }
 
     pub async fn apply_schema(
@@ -216,6 +346,7 @@ impl Workspace {
                 .ok_or_else(|| {
                     Failure::new("disconnected", "Connect to the database to continue.")
                 })?;
+            session.check_process()?;
             if (session.profile.environment == "production" || matches!(change, RowChange::Delete))
                 && !confirmed
             {
@@ -248,6 +379,7 @@ impl Workspace {
                 .ok_or_else(|| {
                     Failure::new("disconnected", "Connect to the database to continue.")
                 })?;
+            session.check_process()?;
             if session.profile.environment == "production" && !confirmed {
                 return Err(Failure::new(
                     "confirmation",
@@ -288,5 +420,16 @@ impl Workspace {
             )
         })?;
         session.cancel(target).await
+    }
+}
+
+pub(super) fn with_cleanup<T>(result: Result<T>, cleanup: Result<()>) -> Result<T> {
+    match (result, cleanup) {
+        (Ok(value), cleanup) => cleanup.map(|()| value),
+        (Err(mut error), Err(cleanup)) => {
+            error.message.push_str(&format!("\n{}", cleanup.message));
+            Err(error)
+        }
+        (Err(error), Ok(())) => Err(error),
     }
 }

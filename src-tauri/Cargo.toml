@@ -11,7 +11,8 @@ tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
 tauri-plugin-dialog = "=2.6.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-tokio = { version = "1", features = ["process", "sync", "time", "net", "fs", "macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["process", "sync", "time", "net", "fs", "io-util", "macros", "rt-multi-thread"] }
+libc = "0.2"
 async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 rmcp = { version = "3.13", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
