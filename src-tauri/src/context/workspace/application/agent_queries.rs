@@ -45,35 +45,33 @@ impl Workspace {
     }
 
     pub async fn open_agent_connection(&self, id: &str) -> Result<String> {
+        let _lock = self.lock_connection(id).await?;
         let lease = Uuid::new_v4().simple().to_string();
         {
             let mut sessions = self.sessions.write().await;
             if let Some(session) = sessions.get_mut(id) {
+                session.check_process()?;
                 session.agent_leases.insert(lease.clone());
                 return Ok(lease);
             }
         }
 
-        let pending = self.prepare_connection(id).await?;
-        self.register_connection(pending, |session| {
-            session.agent_leases.insert(lease.clone());
-        })
-        .await?;
+        let (profile, password) = self.profiles.get(id).await?;
+        let mut session = self.open_session(profile, &password).await?;
+        session.agent_leases.insert(lease.clone());
+        self.sessions.write().await.insert(id.to_owned(), session);
         Ok(lease)
     }
 
-    pub async fn close_agent_connection(&self, id: &str, lease: &str) -> bool {
-        let mut sessions = self.sessions.write().await;
-        let Some(session) = sessions.get_mut(id) else {
-            return false;
-        };
-        session.agent_leases.remove(lease);
-        if session.is_open() {
-            true
-        } else {
-            sessions.remove(id);
-            false
-        }
+    pub async fn close_agent_connection(&self, id: &str, lease: &str) -> Result<bool> {
+        let _lock = self.lock_connection(id).await?;
+        let session = self
+            .release_connection(id, |session| {
+                session.agent_leases.remove(lease);
+            })
+            .await;
+        self.close_session(session).await?;
+        Ok(self.sessions.read().await.contains_key(id))
     }
 
     async fn agent_session(
@@ -82,20 +80,21 @@ impl Workspace {
         lease: Option<&str>,
     ) -> Result<(Profile, Arc<dyn Connector>)> {
         let sessions = self.sessions.read().await;
-        sessions
+        let session = sessions
             .get(id)
             .filter(|session| {
                 lease.map_or(session.desktop_open, |lease| {
                     session.agent_leases.contains(lease)
                 })
             })
-            .map(|session| (session.profile.clone(), session.connector.clone()))
             .ok_or_else(|| {
                 Failure::new(
                     "disconnected",
                     "Call open_connection before running this query.",
                 )
-            })
+            })?;
+        session.check_process()?;
+        Ok((session.profile.clone(), session.connector.clone()))
     }
 
     pub async fn execute_agent_query(

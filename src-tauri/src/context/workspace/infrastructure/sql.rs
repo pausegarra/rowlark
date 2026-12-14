@@ -1077,6 +1077,7 @@ mod tests {
             location: String::new(),
             max_bytes_billed: String::new(),
             sqlite_path: String::new(),
+            hooks: ConnectionHooks::default(),
         }
     }
 

@@ -1,4 +1,10 @@
-use std::{io::Write, sync::Arc};
+use std::{
+    io::Write,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -10,10 +16,11 @@ use tauri_plugin_dialog::DialogExt;
 
 use super::{
     super::{
-        application::{OpenConnection, Workspace},
+        application::{OpenConnection, RunningCommand, Workspace},
         domain::*,
     },
     bigquery::{Adc, BigQuery},
+    connection_commands,
     sql::Sql,
     sqlite::Sqlite,
     storage::FileProfiles,
@@ -35,6 +42,18 @@ impl OpenConnection for Connectors {
                 Ok(Arc::new(Sql::connect(profile, password).await?))
             }
         }
+    }
+
+    async fn before_connect(
+        &self,
+        profile: &Profile,
+        shutdown: tokio::sync::watch::Receiver<bool>,
+    ) -> Result<Option<Box<dyn RunningCommand>>> {
+        connection_commands::before_connect(profile, shutdown).await
+    }
+
+    async fn after_disconnect(&self, profile: &Profile) -> Result<()> {
+        connection_commands::after_disconnect(profile).await
     }
 }
 
@@ -77,12 +96,12 @@ async fn save_profile(
     state: State<'_, Arc<Workspace>>,
     profile: Profile,
     password: Option<String>,
-) -> Result<()> {
+) -> Result<Option<String>> {
     state.save(profile, password).await
 }
 
 #[tauri::command]
-async fn delete_profile(state: State<'_, Arc<Workspace>>, id: String) -> Result<()> {
+async fn delete_profile(state: State<'_, Arc<Workspace>>, id: String) -> Result<Option<String>> {
     state.remove(&id).await
 }
 
@@ -91,7 +110,7 @@ async fn test_profile(
     state: State<'_, Arc<Workspace>>,
     profile: Profile,
     password: Option<String>,
-) -> Result<()> {
+) -> Result<bool> {
     state.test(profile, password).await
 }
 
@@ -102,8 +121,7 @@ async fn connect(state: State<'_, Arc<Workspace>>, id: String) -> Result<Vec<Nam
 
 #[tauri::command]
 async fn disconnect(state: State<'_, Arc<Workspace>>, id: String) -> Result<()> {
-    state.disconnect(&id).await;
-    Ok(())
+    state.disconnect(&id).await
 }
 
 #[tauri::command]
@@ -335,6 +353,8 @@ fn workspace_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 }
 
 pub fn start() {
+    let shutdown_complete = Arc::new(AtomicBool::new(false));
+    let mut shutting_down = false;
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .menu(workspace_menu)
@@ -391,7 +411,25 @@ pub fn start() {
         ])
         .build(tauri::generate_context!())
         .expect("error starting Rowlark")
-        .run(|app, event| {
+        .run(move |app, event| {
+            if let RunEvent::ExitRequested { api, code, .. } = &event {
+                if shutdown_complete.load(Ordering::Acquire) {
+                    return;
+                }
+                api.prevent_exit();
+                if !shutting_down {
+                    shutting_down = true;
+                    let workspace = app.state::<Arc<Workspace>>().inner().clone();
+                    let app = app.clone();
+                    let done = shutdown_complete.clone();
+                    let code = code.unwrap_or(0);
+                    tauri::async_runtime::spawn(async move {
+                        workspace.shutdown().await;
+                        done.store(true, Ordering::Release);
+                        app.exit(code);
+                    });
+                }
+            }
             #[cfg(target_os = "macos")]
             if matches!(
                 event,
@@ -426,6 +464,143 @@ mod tests {
             Box::new(FileProfiles::new(folder)),
             Box::new(Connectors::default()),
         )
+    }
+
+    fn profile_with_hooks(path: &std::path::Path, before: String, after: String) -> Profile {
+        let mut profile = serde_json::to_value(sqlite_profile(path)).unwrap();
+        profile["hooks"] = json!({ "beforeConnect": before, "afterDisconnect": after });
+        serde_json::from_value(profile).unwrap()
+    }
+
+    #[tokio::test]
+    async fn connection_hooks_wrap_tests_and_shared_sessions() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let trace = folder.path().join("trace");
+        let profile = profile_with_hooks(
+            file.path(),
+            format!("printf open >> '{}'", trace.display()),
+            format!("printf close >> '{}'", trace.display()),
+        );
+        let id = profile.id.clone();
+        let workspace = workspace(folder.path());
+        workspace.save(profile.clone(), None).await.unwrap();
+        assert!(!trace.exists());
+        assert!(!workspace.test(profile.clone(), None).await.unwrap());
+        assert_eq!(std::fs::read_to_string(&trace).unwrap(), "openclose");
+
+        let (desktop, lease) =
+            tokio::join!(workspace.connect(&id), workspace.open_agent_connection(&id),);
+        desktop.unwrap();
+        let lease = lease.unwrap();
+        assert!(workspace.test(profile, None).await.unwrap());
+        workspace.disconnect(&id).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&trace).unwrap(), "opencloseopen");
+        assert!(!workspace.close_agent_connection(&id, &lease).await.unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&trace).unwrap(),
+            "opencloseopenclose"
+        );
+    }
+
+    #[tokio::test]
+    async fn connection_hooks_clean_up_after_failed_database_open() {
+        let folder = tempfile::tempdir().unwrap();
+        let trace = folder.path().join("trace");
+        let profile = profile_with_hooks(
+            &folder.path().join("missing.sqlite"),
+            format!("printf open > '{}'", trace.display()),
+            format!("printf close >> '{}'", trace.display()),
+        );
+        let workspace = workspace(folder.path());
+        assert_eq!(
+            workspace.test(profile, None).await.unwrap_err().code,
+            "notFound"
+        );
+        assert_eq!(std::fs::read_to_string(&trace).unwrap(), "openclose");
+    }
+
+    #[tokio::test]
+    async fn connection_hooks_report_failed_commands_and_release_sessions() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let workspace = workspace(folder.path());
+        let mut profile = profile_with_hooks(
+            file.path(),
+            "printf 'login denied' >&2; exit 7".into(),
+            "printf 'cleanup failed' >&2; exit 8".into(),
+        );
+        let error = workspace.test(profile.clone(), None).await.unwrap_err();
+        assert_eq!(error.code, "beforeConnect");
+        assert!(error.message.contains("login denied"));
+        assert!(error.message.contains("cleanup failed"));
+
+        profile.hooks.before_connect.clear();
+        let id = profile.id.clone();
+        workspace.save(profile, None).await.unwrap();
+        workspace.connect(&id).await.unwrap();
+        assert_eq!(
+            workspace.disconnect(&id).await.unwrap_err().code,
+            "afterDisconnect"
+        );
+        assert!(workspace.session(&id).await.is_err());
+        workspace.disconnect(&id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn connection_hooks_use_saved_cleanup_on_edit_and_quit() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let trace = folder.path().join("trace");
+        let profile = profile_with_hooks(
+            file.path(),
+            String::new(),
+            format!("printf old >> '{}'", trace.display()),
+        );
+        let id = profile.id.clone();
+        let workspace = workspace(folder.path());
+        workspace.save(profile.clone(), None).await.unwrap();
+        workspace.connect(&id).await.unwrap();
+
+        let mut updated = profile;
+        updated.hooks.after_disconnect = format!("printf new >> '{}'", trace.display());
+        workspace.save(updated, None).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&trace).unwrap(), "old");
+        workspace.open_agent_connection(&id).await.unwrap();
+        workspace.shutdown().await;
+        assert_eq!(std::fs::read_to_string(&trace).unwrap(), "oldnew");
+        assert_eq!(workspace.connect(&id).await.err().unwrap().code, "shutdown");
+    }
+
+    #[tokio::test]
+    async fn quitting_cancels_a_pending_before_connect_command() {
+        use std::time::Duration;
+
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let trace = folder.path().join("trace");
+        let profile = profile_with_hooks(
+            file.path(),
+            format!("printf started > '{}'; sleep 60", trace.display()),
+            format!("printf cleaned >> '{}'", trace.display()),
+        );
+        let id = profile.id.clone();
+        let workspace = workspace(folder.path());
+        workspace.save(profile, None).await.unwrap();
+
+        let quit = async {
+            while !trace.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            workspace.shutdown().await;
+        };
+        let (opened, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(workspace.connect(&id), quit)
+        })
+        .await
+        .unwrap();
+        assert_eq!(opened.err().unwrap().code, "shutdown");
+        assert_eq!(std::fs::read_to_string(&trace).unwrap(), "startedcleaned");
     }
 
     #[tokio::test]
@@ -655,7 +830,7 @@ mod tests {
         );
 
         let lease = open().await;
-        workspace.disconnect(&id).await;
+        workspace.disconnect(&id).await.unwrap();
         assert!(workspace.session(&id).await.is_err());
         let connected = call(
             "execute_query",
@@ -798,7 +973,7 @@ mod tests {
             CREATE INDEX sample_label ON "odd"" name" (label);
             INSERT INTO "odd"" name" VALUES (1, 'Hello %_ world', x'00FF'), (2, 'Hello world', NULL);
         "#, None, false).await.unwrap();
-        first.disconnect(&id).await;
+        first.disconnect(&id).await.unwrap();
         drop(first);
 
         let reopened = workspace(folder.path());
@@ -851,7 +1026,7 @@ mod tests {
             vec![vec![json!("9223372036854775807"), Value::Null, json!(1.5)]]
         );
 
-        reopened.disconnect(&id).await;
+        reopened.disconnect(&id).await.unwrap();
         let moved = folder.path().join("moved.db");
         std::fs::rename(&path, &moved).unwrap();
         let error = reopened.connect(&id).await.err().unwrap();

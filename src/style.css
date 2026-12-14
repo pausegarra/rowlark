@@ -190,7 +190,7 @@ svg { flex: 0 0 auto; stroke-width: 1.65; }
 .object-toolbar, .query-results-toolbar { min-height: 46px; display: flex; align-items: center; gap: 7px; padding: 5px 13px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--surface-deep); }
 .segment { display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel); }
 .segment button { display: flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 5px; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
-.segment button[aria-pressed="true"] { background: var(--raised); color: var(--text); }
+.segment button:is([aria-pressed="true"], [aria-selected="true"]) { background: var(--raised); color: var(--text); }
 .segment button[aria-pressed="true"] svg { color: var(--accent); }
 .segment button:hover { color: var(--accent-text); }
 .grid-actions { display: flex; align-items: center; min-width: 0; gap: 6px; }
@@ -374,6 +374,15 @@ button.column-heading:hover { background: var(--hover); }
 .dialog-body > p { color: var(--text-secondary); }
 .dialog-footer { position: sticky; bottom: 0; border-top: 1px solid var(--border); justify-content: flex-end; z-index: 1; }
 .connection-dialog { width: min(555px, calc(100% - 28px)); }
+.connection-tabs { width: max-content; margin-bottom: 12px; }
+.connection-tabs button { padding: 5px 12px; }
+.connection-hooks { display: grid; gap: 12px; }
+.connection-hooks textarea {
+  width: 100%; min-height: 65px; padding: 6px 8px; resize: vertical;
+  border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--input); color: var(--text); font: 12px/1.45 var(--mono);
+}
+.connection-hooks textarea:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .field-label, form label, .settings-body label { color: var(--text-secondary); font-size: 11px; font-weight: 600; }
 .engine-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin: 6px 0 13px; }
