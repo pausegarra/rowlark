@@ -3,6 +3,7 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Braces, Copy, Download, Hash
 import { api, errorMessage } from '../api';
 import { displayCell, nextPageOffset, type Value } from '../data';
 import type { Column, Page } from '../model';
+import { ResizableSidebar } from './ResizableSidebar';
 import { Empty, ErrorNotice, Tool } from './ui';
 
 const numeric = /^(U?INT|TINYINT|SMALLINT|MEDIUMINT|BIGINT|FLOAT|DOUBLE|NUMERIC|BIGNUMERIC|DECIMAL|REAL|NUMBER)/i;
@@ -27,7 +28,7 @@ export function Inspector({ columns, row, rowNumber, onClose, notify, canEdit, o
       notify('Value copied.');
     } catch (failure) { setError(errorMessage(failure)); }
   }
-  return <aside className="inspector" aria-label="Row inspector">
+  return <ResizableSidebar name="inspector"><aside className="inspector" aria-label="Row inspector">
     <div className="inspector-title"><h3>{rowNumber ? `Row ${rowNumber}` : 'Inspector'}</h3><Tool label="Close inspector" onClick={onClose}><X size={15} /></Tool></div>
     {!row ? <p className="inspector-empty">Select a row to inspect its values.</p> :
       <dl className="inspector-fields">{columns.map((column, index) => {
@@ -43,7 +44,7 @@ export function Inspector({ columns, row, rowNumber, onClose, notify, canEdit, o
         </div>;
       })}</dl>}
     {error && <ErrorNotice>{error}</ErrorNotice>}
-  </aside>;
+  </aside></ResizableSidebar>;
 }
 
 type GridProps = {

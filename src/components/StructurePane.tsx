@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Columns3, KeyRound, ListTree, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { DbObject, DesignColumn, DesignItem, Profile, SchemaSection, Structure } from '../model';
+import { ResizableSidebar } from './ResizableSidebar';
 import { SchemaEditor } from './SchemaEditor';
 import { Empty, ErrorNotice } from './ui';
 
@@ -88,12 +89,12 @@ export function StructurePane({ structure, object, profile, active, loading, onB
             </tr>)}</tbody>
           </table>
         </div>}
-      {choice && <aside key={selected} className="schema-details" aria-label="Selected definition">
+      {choice && <ResizableSidebar name="schema-details"><aside key={selected} className="schema-details" aria-label="Selected definition">
         <h2>{choice.name || ('kind' in choice ? choice.kind : current.singular)}</h2>
         <dl>{details?.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         {choice.definition && <><h3>Definition</h3><pre>{choice.definition}</pre></>}
         {item && !item.editable && <p className="schema-readonly"><Lock size={13} /> {section === 'indexes' && structure.editable ? 'Managed by a constraint' : 'Read only'}</p>}
-      </aside>}
+      </aside></ResizableSidebar>}
     </div>
     {active && editor && <SchemaEditor key={editVersion} section={section} item={editor.item} drop={!!editor.drop}
       columns={columns} profile={profile} object={object} revision={editor.revision} onClose={() => setEditor(undefined)}
