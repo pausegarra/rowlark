@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Focu
 import { createPortal } from 'react-dom';
 import { ChevronRight, Circle, Ellipsis, FolderClosed, FolderOpen, Layers3, LoaderCircle, Plus, Search, Star, Table2, X } from 'lucide-react';
 import { engineNames, environmentNames, namespaceKey, objectKey, type ConnectionState, type DbObject, type Namespace, type Profile } from '../model';
+import { ResizableSidebar } from './ResizableSidebar';
 import { EngineIcon, Tool } from './ui';
 
 export type Catalog = Record<string, { objects?: DbObject[]; loading?: boolean; error?: string }>;
@@ -131,7 +132,7 @@ export function Explorer(props: Props) {
         || props.catalog[namespaceKey(profile.id, namespace.name)]?.objects?.some(object => match(object.name)));
       return !query || connectionMatch || childrenMatch ? [{ profile, state, childrenMatch }] : [];
     });
-  return <aside className="sidebar" aria-label="Explorer">
+  return <ResizableSidebar name="explorer"><aside className="sidebar" aria-label="Explorer">
     <div className="sidebar-search"><Search size={15} aria-hidden="true" />
       <input id="explorer-search" aria-label="Search objects" placeholder="Search objects…" value={props.filter} onChange={event => {
         hideTooltip();
@@ -170,5 +171,5 @@ export function Explorer(props: Props) {
     {tooltip && createPortal(<div className="explorer-tooltip" style={tooltip.position} role="tooltip"
       onPointerEnter={() => window.clearTimeout(tooltipTimer.current)}
       onPointerLeave={scheduleTooltipDismissal}>{tooltip.name}</div>, document.body)}
-  </aside>;
+  </aside></ResizableSidebar>;
 }
