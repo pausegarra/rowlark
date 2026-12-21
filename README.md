@@ -4,18 +4,26 @@ A macOS database client for PostgreSQL, MySQL, BigQuery, and SQLite. Browse sche
 
 ## Run locally
 
-Requires macOS 13 or later, Node.js 22, Rust, and the Xcode Command Line Tools.
+Requires macOS 13 or later on Apple Silicon, a current stable Rust toolchain, and the Xcode Command Line Tools.
 
 ```sh
-npm ci
-npm run tauri dev
+cargo run --locked
+cargo test --locked
 ```
 
-Build the app and DMG for your Mac:
+Build and verify a locally signed app and DMG for your Mac.
 
 ```sh
-npm run tauri build -- --bundles app,dmg
+APPLE_SIGNING_IDENTITY=- ./scripts/package-macos.sh
 ```
+
+The installer is written to `target/release/bundle/dmg/`. Open the DMG and drag Rowlark to Applications.
+
+## Upgrade an existing installation
+
+Quit Rowlark before replacing it. The GPUI app uses the existing connection profiles and Keychain entries. On first launch it reads the previous workspace from macOS WebKit storage and writes `workspace-v1.json` in `~/Library/Application Support/dev.rowlark.desktop`. A successful import also writes `workspace-webkit-backup-v1.json` and leaves the original store intact. These files contain your local query drafts and history.
+
+If Rowlark reports an import failure, quit and relaunch after restoring access to the original workspace. To retry an import when a GPUI state file already exists, first quit, then move `workspace-v1.json` aside to retain any GPUI edits. Keep the backup private.
 
 ## Connections
 
@@ -45,4 +53,4 @@ SQL runs with the connection's database permissions. Production queries prompt f
 
 Closing the window keeps the app, its connections, and the local MCP server running. Use **Open Rowlark** to restore the window or **Quit Rowlark** to stop the server. After restarting Rowlark, call `open_connection` again to obtain a new lease.
 
-The geometric lavender feather icon was generated with ImageGen from the project's visual reference. [View the app icon](src/assets/generated/rowlark-icon.png)
+The geometric lavender feather icon was generated with ImageGen from the project's visual reference. [View the app icon](assets/rowlark.png)

@@ -244,7 +244,7 @@ La ventana usa capas tonales y bordes de 1 px para separar regiones. El diálogo
 
 Los radios pequeños suavizan campos, botones y agrupaciones. Los diálogos y la marca del objeto usan radios mayores.
 
-La pluma de la barra de título procede de una imagen generada con ImageGen. [PNG de la barra](src/assets/generated/rowlark-icon.png), [PNG del paquete](src-tauri/icons/icon.png), [ICNS de macOS](src-tauri/icons/icon.icns).
+La pluma de la barra de título procede de una imagen generada con ImageGen. [PNG de la barra](assets/rowlark.png) e [ICNS de macOS](assets/Rowlark.icns).
 
 ## Components
 

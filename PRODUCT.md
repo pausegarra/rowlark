@@ -6,7 +6,7 @@ macOS de escritorio. Primera distribución para Apple Silicon.
 
 ## Stack
 
-Rust y Tauri 2. Interfaz local en React y TypeScript.
+Rust y GPUI con interfaz nativa de macOS.
 
 ## Users
 

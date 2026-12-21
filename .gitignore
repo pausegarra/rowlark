@@ -1,8 +1,3 @@
-node_modules/
-dist/
-src-tauri/target/
+target/
 .DS_Store
-
-*.tsbuildinfo
-src-tauri/gen/
 /docs/

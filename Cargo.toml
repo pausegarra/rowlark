@@ -1,0 +1,44 @@
+[package]
+name = "rowlark"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gpui = "=0.3.0"
+gpui_platform_macos = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
+unicode-segmentation = "1"
+sql-dialect-fmt-formatter = { version = "=1.29.0", default-features = false }
+sql-dialect-fmt-lexer = "=1.29.0"
+sql-dialect-fmt-syntax = "=1.29.0"
+percent-encoding = "2"
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["process", "sync", "time", "net", "fs", "io-util", "macros", "rt-multi-thread"] }
+libc = "0.2"
+async-trait = "0.1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+rmcp = { version = "3.13", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
+subtle = "2"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "mysql", "sqlite", "chrono", "bigdecimal", "uuid", "json", "ipnet"] }
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+google-cloud-auth = "1"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
+csv = "1"
+base64 = "0.22"
+security-framework = "3"
+tempfile = "3"
+url = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2 = "0.3"
+tray-icon = { version = "0.27", default-features = false }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAlert", "NSApplication", "NSResponder", "NSWindow", "NSWorkspace", "NSButton", "NSControl", "NSView", "NSFont", "NSScrollView", "NSText", "NSTextView", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSGeometry", "NSString"] }
+
+# macOS 27 rejects proc-macro dylibs stripped by older Rust toolchains.
+[profile.release.build-override]
+strip = "none"
