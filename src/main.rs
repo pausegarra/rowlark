@@ -94,7 +94,10 @@ fn configure_window(
     cx: &mut gpui::App,
 ) {
     cx.on_action(move |_: &Quit, cx| {
-        let _ = window.update(cx, |view, _, cx| view.quit(cx));
+        // GPUI may be dispatching the action while it holds the window.
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |view, _, cx| view.quit(cx));
+        });
     });
     cx.on_action(|_: &CloseWindow, cx| cx.hide());
     cx.set_menus([
