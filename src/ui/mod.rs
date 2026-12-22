@@ -21,7 +21,7 @@ use crate::{
         domain::{Engine, Namespace, Object, Profile},
         infrastructure::desktop::Desktop,
     },
-    preferences::{Preferences, QueryRecord, Tab, Theme},
+    preferences::{Preferences, QueryRecord, Tab, Theme, WindowPosition},
 };
 use query::{SqlEditor, SqlEditorEvent};
 use query_flow::QueryView;
@@ -159,6 +159,7 @@ impl Rowlark {
             cx.hide();
             false
         });
+        let mut last_window_size = window.viewport_size();
         let subscriptions = vec![
             cx.subscribe(&search, |this, _, event, cx| {
                 if let SqlEditorEvent::Changed(value) = event {
@@ -168,6 +169,35 @@ impl Rowlark {
             }),
             cx.observe_window_appearance(window, |this, window, cx| {
                 this.refresh_palette(window, cx)
+            }),
+            cx.observe_window_bounds(window, move |this, window, cx| {
+                if window.is_fullscreen() || window.is_simple_fullscreen() {
+                    return;
+                }
+                let size = window.viewport_size();
+                let resized = size != last_window_size;
+                let moved = this.update_window_position(window, cx);
+                if resized {
+                    last_window_size = size;
+                    this.prefs.window_size = Some(size);
+                }
+                if resized || moved {
+                    this.persist(cx);
+                }
+            }),
+            cx.observe_window_display(window, |this, window, cx| {
+                if this.update_window_position(window, cx) {
+                    this.persist(cx);
+                }
+            }),
+            cx.on_app_quit(|this, _| {
+                this.save_task.take();
+                if this.state_error.is_none()
+                    && let Err(error) = this.prefs.save(&this.folder)
+                {
+                    eprintln!("Could not save the workspace: {error}");
+                }
+                std::future::ready(())
             }),
         ];
         let mut this = Self {
@@ -211,6 +241,24 @@ impl Rowlark {
         this.refresh_palette(window, cx);
         this.load_profiles(cx);
         this
+    }
+
+    fn update_window_position(&mut self, window: &Window, cx: &App) -> bool {
+        if window.is_fullscreen() || window.is_simple_fullscreen() {
+            return false;
+        }
+        let Some(display) = window.display(cx).and_then(|display| display.uuid().ok()) else {
+            return false;
+        };
+        let position = Some(WindowPosition {
+            display,
+            origin: window.bounds().origin,
+        });
+        if self.prefs.window_position == position {
+            return false;
+        }
+        self.prefs.window_position = position;
+        true
     }
 
     fn palette_for(theme: Theme, window: &Window) -> Palette {
@@ -319,12 +367,6 @@ impl Rowlark {
             return;
         }
         self.quitting = true;
-        self.save_task.take();
-        if self.state_error.is_none()
-            && let Err(error) = self.prefs.save(&self.folder)
-        {
-            eprintln!("Could not save the workspace: {error}");
-        }
         let workspace = self.desktop.workspace.clone();
         let task = self
             .runtime

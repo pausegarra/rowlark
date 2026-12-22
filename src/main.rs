@@ -59,11 +59,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     application.run(move |cx| {
         ui::key_bindings(cx);
-        let bounds = Bounds::centered(None, Size::new(px(1280.), px(830.)), cx);
+        let window_prefs = prefs.as_ref().ok();
+        let window_min_size = Size::new(px(760.), px(530.));
+        let window_size = window_prefs
+            .and_then(|prefs| prefs.window_size)
+            .unwrap_or_else(|| Size::new(px(1280.), px(830.)))
+            .max(&window_min_size);
+        let restored_window = window_prefs
+            .and_then(|prefs| prefs.window_position)
+            .and_then(|position| {
+                let display = cx
+                    .displays()
+                    .into_iter()
+                    .find(|display| display.uuid().ok() == Some(position.display))?;
+                let visible = display.visible_bounds();
+                let size = window_size.min(&visible.size);
+                let last_origin = visible.bottom_right() - point(size.width, size.height);
+                let origin = position.origin.clamp(&visible.origin, &last_origin);
+                Some((
+                    display.id(),
+                    WindowBounds::Windowed(Bounds::new(origin, size)),
+                ))
+            });
+        let (display_id, window_bounds) = restored_window.map_or_else(
+            || (None, WindowBounds::centered(None, window_size, cx)),
+            |(display, bounds)| (Some(display), bounds),
+        );
         let options = WindowOptions {
             app_id: Some(IDENTIFIER.to_owned()),
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(Size::new(px(760.), px(530.))),
+            display_id,
+            window_bounds: Some(window_bounds),
+            window_min_size: Some(window_min_size),
             titlebar: Some(TitlebarOptions {
                 title: Some("Rowlark".into()),
                 appears_transparent: true,
