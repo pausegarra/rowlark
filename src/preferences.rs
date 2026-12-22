@@ -4,8 +4,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use gpui::{Pixels, Point, Size};
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
+use uuid::Uuid;
 
 use crate::context::workspace::domain::Object;
 
@@ -70,6 +72,12 @@ pub struct QueryRecord {
     pub date: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowPosition {
+    pub display: Uuid,
+    pub origin: Point<Pixels>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
@@ -81,6 +89,10 @@ pub struct Preferences {
     pub history: Vec<QueryRecord>,
     pub saved: Vec<QueryRecord>,
     pub sidebar_widths: HashMap<String, f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_size: Option<Size<Pixels>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_position: Option<WindowPosition>,
 }
 
 impl Default for Preferences {
@@ -94,6 +106,8 @@ impl Default for Preferences {
             history: Vec::new(),
             saved: Vec::new(),
             sidebar_widths: HashMap::new(),
+            window_size: None,
+            window_position: None,
         }
     }
 }
@@ -150,6 +164,8 @@ impl Preferences {
             history: import(values, "history", default.history)?,
             saved: import(values, "saved", default.saved)?,
             sidebar_widths: import(values, "sidebar-widths", default.sidebar_widths)?,
+            window_size: default.window_size,
+            window_position: default.window_position,
         })
     }
 
@@ -233,6 +249,7 @@ fn decode_legacy(raw: &[u8]) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{point, px};
     use sqlx::Executor;
 
     #[tokio::test]
@@ -281,9 +298,19 @@ mod tests {
         assert!(prefs.theme == Theme::Dark);
         assert!(matches!(&prefs.tabs[0], Tab::Query { sql, .. } if sql == "SELECT '🐦'"));
         assert_eq!(prefs.sidebar_widths["explorer"], 244.);
+        assert_eq!(prefs.window_size, None);
+        assert_eq!(prefs.window_position, None);
         assert!(data.join("workspace-webkit-backup-v1.json").is_file());
         prefs.theme = Theme::Light;
+        prefs.window_size = Some(Size::new(px(1030.), px(670.)));
+        prefs.window_position = Some(WindowPosition {
+            display: Uuid::new_v4(),
+            origin: point(px(120.), px(80.)),
+        });
         prefs.save(&data).unwrap();
-        assert!(Preferences::load(&data, &webkit).await.unwrap().theme == Theme::Light);
+        let restored = Preferences::load(&data, &webkit).await.unwrap();
+        assert!(restored.theme == Theme::Light);
+        assert_eq!(restored.window_size, prefs.window_size);
+        assert_eq!(restored.window_position, prefs.window_position);
     }
 }
