@@ -1,3 +1,4 @@
+pub mod admin;
 mod schema;
 pub use schema::*;
 
@@ -104,7 +105,21 @@ pub struct Profile {
     pub hooks: ConnectionHooks,
 }
 
+// Saved IDs are UUIDs. Split only once because database names can contain '/'.
+pub fn connection_target(id: &str) -> (&str, Option<&str>) {
+    id.split_once('/')
+        .map_or((id, None), |(root, db)| (root, Some(db)))
+}
+
 impl Profile {
+    pub fn postgres_server(&self) -> bool {
+        self.engine == Engine::Postgres && self.database.trim().is_empty()
+    }
+
+    pub fn database_id(&self, database: &str) -> String {
+        format!("{}/{database}", self.id)
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.name.trim().is_empty() {
             return Err(Failure::new("validation", "Enter a connection name."));
@@ -134,14 +149,10 @@ impl Profile {
                     "The maximum billable bytes must be a positive integer.",
                 ));
             }
-        } else if self.host.trim().is_empty()
-            || self.user.trim().is_empty()
-            || self.port == 0
-            || (self.engine == Engine::Postgres && self.database.trim().is_empty())
-        {
+        } else if self.host.trim().is_empty() || self.user.trim().is_empty() || self.port == 0 {
             return Err(Failure::new(
                 "validation",
-                "Enter the host, port, user, and database if required.",
+                "Enter the host, port, and user.",
             ));
         }
         if let Some(ssh) = &self.ssh {
@@ -251,6 +262,32 @@ pub const QUERY_LIMIT: usize = 10_000;
 
 #[async_trait]
 pub trait Connector: Send + Sync {
+    async fn pg_catalog(&self, _editor: &admin::PgEditor) -> Result<admin::PgCatalog> {
+        Err(Failure::new(
+            "validation",
+            "PostgreSQL connection required.",
+        ))
+    }
+
+    async fn pg_apply(
+        &self,
+        _editor: &admin::PgEditor,
+        _catalog: &admin::PgCatalog,
+        _plan: &admin::PgPlan,
+        _password: &str,
+    ) -> Result<()> {
+        Err(Failure::new(
+            "validation",
+            "PostgreSQL connection required.",
+        ))
+    }
+
+    async fn close_database(&self) {}
+
+    async fn open_database(&self, _name: &str) -> Result<std::sync::Arc<dyn Connector>> {
+        Err(Failure::new("validation", "Select a PostgreSQL server."))
+    }
+
     async fn namespaces(&self) -> Result<Vec<Namespace>>;
     async fn objects(&self, namespace: &Namespace) -> Result<Vec<Object>>;
     async fn design(&self, object: &Object) -> Result<Design>;

@@ -7,13 +7,15 @@ use super::{
     theme::{Palette, button, empty, icon, notice},
     title_case,
 };
-use crate::context::workspace::domain::{ConnectionHooks, Engine, Profile, Ssh, Tls};
+use crate::context::workspace::domain::{
+    ConnectionHooks, Engine, Profile, Ssh, Tls, connection_target,
+};
 
 const FIELDS: [(&str, &str, bool); 19] = [
     ("name", "My database", false),
     ("host", "localhost", false),
     ("port", "5432", false),
-    ("database", "Database", false),
+    ("database", "All databases", false),
     ("user", "User", false),
     ("password", "Optional", true),
     ("ca", "Optional", false),
@@ -52,11 +54,7 @@ fn blank(engine: Engine) -> Profile {
         favorite: false,
         host: "localhost".into(),
         port: if engine == Engine::Mysql { 3306 } else { 5432 },
-        database: if engine == Engine::Postgres {
-            "postgres".into()
-        } else {
-            String::new()
-        },
+        database: String::new(),
         user: if engine == Engine::Mysql {
             "root".into()
         } else {
@@ -300,7 +298,7 @@ impl Rowlark {
             ("name", "Name"),
             ("host", "Host"),
             ("port", "Port"),
-            ("database", "Database"),
+            ("database", "Database (optional)"),
             ("user", "User"),
             ("password", "Password"),
             ("ca", "CA certificate path"),
@@ -416,35 +414,51 @@ impl Rowlark {
                 this.finish_form_task(cx);
                 match result {
                     Ok(message) if save => {
-                        this.connection_generation.remove(&profile.id);
-                        this.connections.remove(&profile.id);
-                        this.catalog.retain(|(id, _), _| id != &profile.id);
-                        this.columns.retain(|(id, _, _), _| id != &profile.id);
+                        this.clear_connection(&profile.id);
+                        let belongs = |id: &str| connection_target(id).0 == profile.id;
                         this.table_views.retain(|id, _| {
                             !this
                                 .prefs
                                 .tabs
                                 .iter()
-                                .any(|tab| tab.id() == id && tab.connection_id() == profile.id)
+                                .any(|tab| tab.id() == id && belongs(tab.connection_id()))
                         });
-                        let engine_changed = this
-                            .profile(&profile.id)
-                            .is_some_and(|old| old.engine != profile.engine);
-                        if engine_changed {
-                            this.query_views
-                                .retain(|_, pane| pane.connection != profile.id);
-                            this.prefs.tabs.retain(|tab| {
-                                tab.connection_id() != profile.id
-                                    || matches!(tab, Tab::Query { .. })
-                            });
-                            this.persist(cx);
+                        if let Some(old) = this.profile(&profile.id) {
+                            if old.engine != profile.engine
+                                || old.postgres_server() != profile.postgres_server()
+                            {
+                                this.query_views
+                                    .retain(|_, pane| !belongs(&pane.connection));
+                            }
+                            if old.engine != profile.engine {
+                                this.prefs.tabs.retain(|tab| {
+                                    !belongs(tab.connection_id())
+                                        || matches!(tab, Tab::Query { .. })
+                                });
+                            } else if old.postgres_server() != profile.postgres_server() {
+                                // Keep drafts and history associated with their original database.
+                                let (from, to) = if profile.postgres_server() {
+                                    (old.id.clone(), profile.database_id(&old.database))
+                                } else {
+                                    (old.database_id(&profile.database), profile.id.clone())
+                                };
+                                this.prefs.retarget(&from, &to);
+                            }
                         }
                         this.profiles.retain(|old| old.id != profile.id);
                         this.profiles.push(profile.clone());
                         this.profiles.sort_by_key(|profile| {
                             (!profile.favorite, profile.name.to_lowercase())
                         });
-                        this.connection_focus = profile.id.clone();
+                        this.ensure_visible_tab();
+                        this.persist(cx);
+                        this.connection_focus = this
+                            .active()
+                            .filter(|tab| belongs(tab.connection_id()))
+                            .map_or_else(
+                                || profile.id.clone(),
+                                |tab| tab.connection_id().to_owned(),
+                            );
                         this.ensure_connection(profile.id, cx);
                         this.close_dialog(window, cx);
                         this.notify(message.unwrap_or_else(|| "Connection saved.".into()), cx);
@@ -493,11 +507,10 @@ impl Rowlark {
 
     fn delete_profile(&mut self, profile: Profile, window: &Window, cx: &mut Context<Self>) {
         if self.dialog_busy
-            || self
-                .prefs
-                .tabs
-                .iter()
-                .any(|tab| tab.connection_id() == profile.id && self.tab_busy(tab.id(), cx))
+            || self.prefs.tabs.iter().any(|tab| {
+                connection_target(tab.connection_id()).0 == profile.id
+                    && self.tab_busy(tab.id(), cx)
+            })
         {
             return;
         }
@@ -521,22 +534,20 @@ impl Rowlark {
                             .prefs
                             .tabs
                             .iter()
-                            .filter(|tab| tab.connection_id() == id)
+                            .filter(|tab| connection_target(tab.connection_id()).0 == id)
                             .map(|tab| tab.id().to_owned())
                             .collect();
                         for tab in tabs {
                             this.close_tab(&tab, cx);
                         }
                         this.profiles.retain(|profile| profile.id != id);
-                        this.prefs.saved.retain(|record| record.connection_id != id);
+                        this.prefs
+                            .saved
+                            .retain(|record| connection_target(&record.connection_id).0 != id);
                         this.prefs
                             .history
-                            .retain(|record| record.connection_id != id);
-                        this.connections.remove(&id);
-                        this.connection_generation.remove(&id);
-                        this.catalog.retain(|(connection, _), _| connection != &id);
-                        this.columns
-                            .retain(|(connection, _, _), _| connection != &id);
+                            .retain(|record| connection_target(&record.connection_id).0 != id);
+                        this.clear_connection(&id);
                         this.persist(cx);
                         this.close_dialog(window, cx);
                         this.notify(warning.unwrap_or_else(|| "Connection deleted.".into()), cx);
@@ -558,6 +569,7 @@ impl Rowlark {
     ) -> impl IntoElement {
         let p = self.palette;
         let (title, body, buttons) = match dialog {
+            Dialog::Admin => self.render_admin(cx),
             Dialog::Connection => self.render_connection(cx),
             Dialog::Manage(profile) => self.render_manage(profile, cx),
             Dialog::Delete(profile) => self.render_delete(profile, cx),
@@ -904,7 +916,7 @@ impl Rowlark {
                             div()
                                 .flex()
                                 .gap(px(9.))
-                                .child(field("database", "Database"))
+                                .child(field("database", "Database (optional)"))
                                 .child(field("user", "User")),
                         )
                         .child(
@@ -1296,7 +1308,10 @@ impl Rowlark {
                 let remove = record.id.clone();
                 let name = self
                     .profile(&record.connection_id)
-                    .map(|p| p.name.clone())
+                    .map(|p| match connection_target(&record.connection_id).1 {
+                        Some(db) => format!("{} · {db}", p.name),
+                        None => p.name,
+                    })
                     .unwrap_or_else(|| "Connection unavailable".into());
                 div()
                     .flex()
@@ -1336,13 +1351,22 @@ impl Rowlark {
                     .child(
                         button(
                             SharedString::from(format!("open-record:{}", record.id.clone())),
-                            "Open",
+                            if self.base_profile(&record.connection_id).is_some() {
+                                "Open"
+                            } else {
+                                "Copy SQL"
+                            },
                             p,
                             false,
                         )
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
-                                if this.profile(&open.connection_id).is_some() {
+                                if this.profile(&open.connection_id).is_none() {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        open.sql.clone(),
+                                    ));
+                                    this.notify("SQL copied.", cx);
+                                } else {
                                     this.close_dialog(window, cx);
                                     this.open_query(
                                         Some(open.connection_id.clone()),
@@ -1462,4 +1486,30 @@ fn toggle(id: &'static str, label: &'static str, checked: bool, p: Palette) -> S
                 .child(if checked { "✓" } else { "" }),
         )
         .child(label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Engine, blank, connection_target};
+
+    #[test]
+    fn postgres_database_is_optional_and_database_names_round_trip() {
+        let mut profile = blank(Engine::Postgres);
+        profile.name = "Server".into();
+        assert!(profile.postgres_server());
+        profile.validate().unwrap();
+        let name = "sales/US: 2026";
+        let target = profile.database_id(name);
+        assert_eq!(
+            connection_target(&target),
+            (profile.id.as_str(), Some(name))
+        );
+        assert_eq!(connection_target(&profile.id), (profile.id.as_str(), None));
+        profile.database = name.into();
+        assert!(!profile.postgres_server());
+        profile.validate().unwrap();
+        profile.user.clear();
+        assert!(profile.validate().is_err());
+        assert!(!blank(Engine::Mysql).postgres_server());
+    }
 }

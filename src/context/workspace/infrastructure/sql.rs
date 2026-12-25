@@ -1,6 +1,7 @@
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     process::Stdio,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -28,7 +29,8 @@ enum Pool {
 
 pub struct Sql {
     pool: Pool,
-    _tunnel: Option<Child>,
+    _tunnel: Option<Arc<Child>>,
+    server: bool,
 }
 
 pub(super) fn sql_error(error: sqlx::Error) -> Failure {
@@ -104,7 +106,11 @@ impl Sql {
                 let mut options = PgConnectOptions::new()
                     .host(host)
                     .port(port)
-                    .database(&profile.database)
+                    .database(if profile.postgres_server() {
+                        "postgres"
+                    } else {
+                        &profile.database
+                    })
                     .username(&profile.user)
                     .password(password)
                     .application_name("Rowlark")
@@ -118,14 +124,16 @@ impl Sql {
                 if !profile.ca_file.is_empty() {
                     options = options.ssl_root_cert(&profile.ca_file);
                 }
-                Pool::Postgres(
-                    PgPoolOptions::new()
-                        .max_connections(8)
-                        .acquire_timeout(timeout)
-                        .connect_with(options)
-                        .await
-                        .map_err(sql_error)?,
-                )
+                let pool = match Self::postgres_pool(options.clone()).await {
+                    Err(error) if profile.postgres_server() && profile.user != "postgres"
+                        && matches!(error.database_code.as_deref(), Some("3D000" | "42501" | "28000")) => {
+                        Self::postgres_pool(options.database(&profile.user)).await
+                            .map_err(|error| Failure::new(error.code, format!(
+                                "Cannot open postgres or the database named after your user. Enter an accessible database. {}", error.message)))?
+                    }
+                    result => result?,
+                };
+                Pool::Postgres(pool)
             }
             Engine::Mysql => {
                 let mut options = MySqlConnectOptions::new()
@@ -159,8 +167,18 @@ impl Sql {
         };
         Ok(Self {
             pool,
-            _tunnel: tunnel,
+            _tunnel: tunnel.map(Arc::new),
+            server: profile.postgres_server(),
         })
+    }
+
+    async fn postgres_pool(options: PgConnectOptions) -> Result<PgPool> {
+        PgPoolOptions::new()
+            .max_connections(8)
+            .acquire_timeout(Duration::from_secs(8))
+            .connect_with(options)
+            .await
+            .map_err(sql_error)
     }
 
     fn engine(&self) -> Engine {
@@ -597,8 +615,69 @@ fn mysql_value(row: &MySqlRow, index: usize) -> Value {
 
 #[async_trait]
 impl Connector for Sql {
+    async fn pg_catalog(&self, editor: &admin::PgEditor) -> Result<admin::PgCatalog> {
+        let Pool::Postgres(pool) = &self.pool else {
+            return Err(Failure::new(
+                "validation",
+                "PostgreSQL connection required.",
+            ));
+        };
+        super::pg_admin::catalog(pool, editor).await
+    }
+
+    async fn pg_apply(
+        &self,
+        editor: &admin::PgEditor,
+        catalog: &admin::PgCatalog,
+        plan: &admin::PgPlan,
+        password: &str,
+    ) -> Result<()> {
+        let Pool::Postgres(pool) = &self.pool else {
+            return Err(Failure::new(
+                "validation",
+                "PostgreSQL connection required.",
+            ));
+        };
+        super::pg_admin::apply(pool, editor, catalog, plan, password).await
+    }
+
+    async fn close_database(&self) {
+        if let Pool::Postgres(pool) = &self.pool {
+            pool.close().await;
+        }
+    }
+
+    async fn open_database(&self, name: &str) -> Result<Arc<dyn Connector>> {
+        let Pool::Postgres(pool) = &self.pool else {
+            return Err(Failure::new("validation", "Select a PostgreSQL server."));
+        };
+        if !self.server || name.is_empty() {
+            return Err(Failure::new(
+                "validation",
+                "Select a database on this server.",
+            ));
+        }
+        let options = pool.connect_options();
+        let target = if options.get_database() == Some(name) {
+            pool.clone()
+        } else {
+            Self::postgres_pool((*options).clone().database(name)).await?
+        };
+        Ok(Arc::new(Self {
+            pool: Pool::Postgres(target),
+            _tunnel: self._tunnel.clone(),
+            server: false,
+        }))
+    }
+
     async fn namespaces(&self) -> Result<Vec<Namespace>> {
         let names = match &self.pool {
+            Pool::Postgres(pool) if self.server => sqlx::query_scalar(
+                "SELECT datname::text FROM pg_catalog.pg_database
+                 WHERE datallowconn AND NOT datistemplate
+                   AND pg_catalog.has_database_privilege(oid, 'CONNECT')
+                 ORDER BY datname",
+            ).fetch_all(pool).await,
             Pool::Postgres(pool) => sqlx::query_scalar("SELECT schema_name::text FROM information_schema.schemata WHERE schema_name NOT IN ('pg_catalog', 'information_schema') AND left(schema_name, 3) <> 'pg_' ORDER BY schema_name").fetch_all(pool).await,
             Pool::Mysql(pool) => sqlx::query("SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys') ORDER BY SCHEMA_NAME").try_map(|row: MySqlRow| row.try_get_unchecked(0)).fetch_all(pool).await,
         }.map_err(sql_error)?;
@@ -1386,5 +1465,259 @@ mod tests {
             "SELECT SLEEP(15) AS interrupted",
         )
         .await;
+    }
+}
+
+#[cfg(test)]
+mod pg_admin_tests {
+    use super::*;
+    use admin::*;
+    use sqlx::Connection;
+
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL fixture"]
+    async fn live_postgres_admin() {
+        let port = std::env::var("ROWLARK_TEST_POSTGRES_PORT")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let options = PgConnectOptions::new()
+            .host("127.0.0.1")
+            .port(port)
+            .database("postgres")
+            .username("postgres")
+            .password("rowlark-test");
+        let pool = Sql::postgres_pool(options.clone()).await.unwrap();
+        let client = Sql {
+            pool: Pool::Postgres(pool),
+            _tunnel: None,
+            server: true,
+        };
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let role = format!("user \"{suffix}");
+        let db = format!("db/{suffix}");
+        let password = "h'\\;test";
+        let catalog = client.pg_catalog(&PgEditor::User(None)).await.unwrap();
+        let mut draft = catalog.draft(PgEditor::User(None)).unwrap();
+        draft.name = role.clone();
+        let plan = draft.plan(&catalog, password, false).unwrap();
+        assert!(!plan.preview().contains(password));
+        client
+            .pg_apply(&draft.editor, &catalog, &plan, password)
+            .await
+            .unwrap();
+        assert!(
+            client
+                .pg_apply(&draft.editor, &catalog, &plan, password)
+                .await
+                .is_err()
+        );
+        let editor = PgEditor::Database(None);
+        let catalog = client.pg_catalog(&editor).await.unwrap();
+        let mut draft = catalog.draft(editor).unwrap();
+        draft.name = db.clone();
+        for row in &mut draft.rows {
+            row.owner = row.role == role;
+            if row.role.is_empty() {
+                row.selected = 0;
+            }
+        }
+        client
+            .pg_apply(
+                &draft.editor,
+                &catalog,
+                &draft.plan(&catalog, "", false).unwrap(),
+                "",
+            )
+            .await
+            .unwrap();
+        let login = options
+            .clone()
+            .database(&db)
+            .username(&role)
+            .password(password)
+            .connect()
+            .await
+            .unwrap();
+        login.close().await.unwrap();
+        let editor = PgEditor::User(Some(role.clone()));
+        let catalog = client.pg_catalog(&editor).await.unwrap();
+        let mut draft = catalog.draft(editor).unwrap();
+        assert!(
+            draft
+                .rows
+                .iter()
+                .any(|r| r.owner && r.target == PgTarget::Database(db.clone()))
+        );
+        let row = draft
+            .rows
+            .iter_mut()
+            .find(|r| r.target == PgTarget::Database("rowlark".into()))
+            .unwrap();
+        row.selected |= 2;
+        draft.flags[1] = true;
+        client
+            .pg_apply(
+                &draft.editor,
+                &catalog,
+                &draft.plan(&catalog, "", false).unwrap(),
+                "",
+            )
+            .await
+            .unwrap();
+        let editor = PgEditor::Database(Some("rowlark".into()));
+        let catalog = client.pg_catalog(&editor).await.unwrap();
+        let mut draft = catalog.draft(editor).unwrap();
+        let row = draft.rows.iter_mut().find(|r| r.role == role).unwrap();
+        assert_eq!(row.rights.direct & 2, 2);
+        row.selected &= !2;
+        client
+            .pg_apply(
+                &draft.editor,
+                &catalog,
+                &draft.plan(&catalog, "", false).unwrap(),
+                "",
+            )
+            .await
+            .unwrap();
+        let mut conn = options.clone().database(&db).connect().await.unwrap();
+        sqlx::query("CREATE TABLE public.sample(id integer)")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        conn.close().await.unwrap();
+        let editor = PgEditor::Objects {
+            db: db.clone(),
+            role: role.clone(),
+        };
+        let catalog = client.pg_catalog(&editor).await.unwrap();
+        let mut draft = catalog.draft(editor).unwrap();
+        draft
+            .rows
+            .iter_mut()
+            .find(|r| matches!(r.target, PgTarget::Table(..)))
+            .unwrap()
+            .selected |= 1;
+        client
+            .pg_apply(
+                &draft.editor,
+                &catalog,
+                &draft.plan(&catalog, "", false).unwrap(),
+                "",
+            )
+            .await
+            .unwrap();
+        let updated = client.pg_catalog(&draft.editor).await.unwrap();
+        assert!(
+            updated
+                .objects
+                .iter()
+                .any(|(_, t, r)| matches!(t, PgTarget::Table(..)) && r.direct & 1 == 1)
+        );
+        // A table reader cannot grant itself UPDATE. PostgreSQL may only warn.
+        let limited = Sql {
+            pool: Pool::Postgres(
+                Sql::postgres_pool(
+                    options
+                        .clone()
+                        .database(&db)
+                        .username(&role)
+                        .password(password),
+                )
+                .await
+                .unwrap(),
+            ),
+            _tunnel: None,
+            server: false,
+        };
+        let filtered = limited.pg_catalog(&draft.editor).await.unwrap();
+        let mut denied = filtered.draft(draft.editor.clone()).unwrap();
+        denied
+            .rows
+            .iter_mut()
+            .find(|r| matches!(r.target, PgTarget::Table(..)))
+            .unwrap()
+            .selected |= 4;
+        let error = limited
+            .pg_apply(
+                &denied.editor,
+                &filtered,
+                &denied.plan(&filtered, "", false).unwrap(),
+                "",
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "permission");
+        limited.close_database().await;
+
+        let editor = PgEditor::User(Some(role.clone()));
+        let catalog = client.pg_catalog(&editor).await.unwrap();
+        let mut draft = catalog.draft(editor).unwrap();
+        draft.name.push_str("_new");
+        let role = draft.name.clone();
+        let new_password = "changed password";
+        client
+            .pg_apply(
+                &draft.editor,
+                &catalog,
+                &draft.plan(&catalog, new_password, false).unwrap(),
+                new_password,
+            )
+            .await
+            .unwrap();
+        options
+            .database(&db)
+            .username(&role)
+            .password(new_password)
+            .connect()
+            .await
+            .unwrap()
+            .close()
+            .await
+            .unwrap();
+
+        let editor = PgEditor::Database(Some(db.clone()));
+        let catalog = client.pg_catalog(&editor).await.unwrap();
+        let mut draft = catalog.draft(editor).unwrap();
+        draft.name.push_str("_new");
+        draft.limit = "10".into();
+        for row in &mut draft.rows {
+            row.owner = row.role == "postgres";
+        }
+        client
+            .pg_apply(
+                &draft.editor,
+                &catalog,
+                &draft.plan(&catalog, "", false).unwrap(),
+                "",
+            )
+            .await
+            .unwrap();
+        let after = client
+            .pg_catalog(&PgEditor::Database(Some(draft.name.clone())))
+            .await
+            .unwrap();
+        assert!(
+            after
+                .databases
+                .iter()
+                .any(|d| d.name == draft.name && d.owner == "postgres" && d.limit == 10)
+        );
+        for editor in [
+            PgEditor::Database(Some(draft.name)),
+            PgEditor::User(Some(role)),
+        ] {
+            let catalog = client.pg_catalog(&editor).await.unwrap();
+            let draft = catalog.draft(editor).unwrap();
+            client
+                .pg_apply(
+                    &draft.editor,
+                    &catalog,
+                    &draft.plan(&catalog, "", true).unwrap(),
+                    "",
+                )
+                .await
+                .unwrap();
+        }
     }
 }

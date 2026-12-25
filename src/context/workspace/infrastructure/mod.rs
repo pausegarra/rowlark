@@ -4,6 +4,7 @@ mod bigquery_design;
 mod connection_commands;
 pub mod desktop;
 mod mcp;
+mod pg_admin;
 mod relational_design;
 mod row_write;
 mod schema_sql;

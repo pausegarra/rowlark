@@ -176,6 +176,67 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL fixture"]
+    async fn live_postgres_server() {
+        use crate::context::workspace::application::Profiles;
+
+        struct Fixture(Profile);
+
+        #[async_trait]
+        impl Profiles for Fixture {
+            async fn list(&self) -> Result<Vec<Profile>> {
+                Ok(vec![self.0.clone()])
+            }
+            async fn get(&self, id: &str) -> Result<(Profile, String)> {
+                assert_eq!(id, self.0.id);
+                Ok((self.0.clone(), "rowlark-test".into()))
+            }
+            async fn save(&self, _: Profile, _: Option<String>) -> Result<()> {
+                unreachable!()
+            }
+            async fn remove(&self, _: &str) -> Result<()> {
+                unreachable!()
+            }
+        }
+
+        let mut profile = sqlite_profile(Path::new(""));
+        profile.engine = Engine::Postgres;
+        profile.host = "127.0.0.1".into();
+        profile.port = std::env::var("ROWLARK_TEST_POSTGRES_PORT").unwrap().parse().unwrap();
+        profile.user = "postgres".into();
+        profile.environment = "production".into();
+        let workspace = Workspace::new(
+            Box::new(Fixture(profile.clone())),
+            Box::new(Connectors::default()),
+        );
+        workspace.test(profile.clone(), None).await.unwrap();
+        let databases = workspace.connect(&profile.id).await.unwrap();
+        assert!(!databases.iter().any(|db| db.name == "template1"));
+        assert!(workspace.session(&profile.id).await.is_err());
+        for name in ["postgres", "rowlark"] {
+            assert!(databases.iter().any(|db| db.name == name));
+            let id = profile.database_id(name);
+            assert!(workspace.session(&id).await.is_err());
+            let schemas = workspace.connect(&id).await.unwrap();
+            let public = schemas.iter().find(|schema| schema.name == "public").unwrap();
+            workspace.objects(&id, public).await.unwrap();
+        }
+        let sql = "SELECT current_database()::text";
+        for name in ["rowlark", "postgres", "rowlark"] {
+            let id = profile.database_id(name);
+            let error = workspace.run(&id, id.clone(), sql, None, false).await.err().unwrap();
+            assert_eq!(error.code, "confirmation");
+            let page = workspace.run(&id, id.clone(), sql, None, true).await.unwrap();
+            assert_eq!(page.rows[0][0], json!(name));
+        }
+        workspace.disconnect(&profile.id).await.unwrap();
+        assert!(workspace.session(&profile.database_id("rowlark")).await.is_err());
+        workspace.connect(&profile.id).await.unwrap();
+        assert!(workspace.session(&profile.database_id("postgres")).await.is_err());
+        workspace.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn export_preserves_file_contents_when_a_csv_row_cannot_be_written() {
         let folder = tempfile::tempdir().unwrap();
         let csv = folder

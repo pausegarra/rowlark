@@ -39,6 +39,7 @@ struct Session {
     profile: Profile,
     connector: Arc<dyn Connector>,
     process: Option<Box<dyn RunningCommand>>,
+    databases: HashMap<String, Arc<dyn Connector>>,
     desktop_open: bool,
     agent_leases: HashSet<String>,
 }
@@ -200,6 +201,7 @@ impl Workspace {
             profile,
             connector,
             process,
+            databases: HashMap::new(),
             desktop_open: false,
             agent_leases: HashSet::new(),
         })
@@ -232,7 +234,35 @@ impl Workspace {
     }
 
     pub async fn connect(&self, id: &str) -> Result<Vec<Namespace>> {
+        let (id, database) = connection_target(id);
         let _lock = self.lock_connection(id).await?;
+        if let Some(database) = database {
+            let (server, existing) = {
+                let sessions = self.sessions.read().await;
+                let session = sessions
+                    .get(id)
+                    .filter(|s| s.desktop_open && s.profile.postgres_server())
+                    .ok_or_else(|| Failure::new("disconnected", "Connect to the server first."))?;
+                session.check_process()?;
+                (
+                    session.connector.clone(),
+                    session.databases.get(database).cloned(),
+                )
+            };
+            if let Some(connector) = existing {
+                return connector.namespaces().await;
+            }
+            let connector = server.open_database(database).await?;
+            let schemas = connector.namespaces().await?;
+            self.sessions
+                .write()
+                .await
+                .get_mut(id)
+                .unwrap()
+                .databases
+                .insert(database.to_owned(), connector);
+            return Ok(schemas);
+        }
         let existing = self
             .sessions
             .read()
@@ -267,7 +297,10 @@ impl Workspace {
     pub async fn disconnect(&self, id: &str) -> Result<()> {
         let _lock = self.lock_connection(id).await?;
         let session = self
-            .release_connection(id, |session| session.desktop_open = false)
+            .release_connection(id, |session| {
+                session.databases.clear();
+                session.desktop_open = false;
+            })
             .await;
         self.close_session(session).await
     }
@@ -299,14 +332,84 @@ impl Workspace {
         .await;
     }
 
-    pub async fn session(&self, id: &str) -> Result<Arc<dyn Connector>> {
+    async fn desktop_target(&self, id: &str) -> Result<(Arc<dyn Connector>, bool)> {
+        let (root, database) = connection_target(id);
         let sessions = self.sessions.read().await;
         let session = sessions
-            .get(id)
+            .get(root)
             .filter(|session| session.desktop_open)
             .ok_or_else(|| Failure::new("disconnected", "Connect to the database to continue."))?;
         session.check_process()?;
+        let connector = match database {
+            Some(name) => session
+                .databases
+                .get(name)
+                .ok_or_else(|| Failure::new("disconnected", "Reconnect to this database."))?,
+            None if session.profile.postgres_server() => {
+                return Err(Failure::new("validation", "Select a database first."));
+            }
+            None => &session.connector,
+        };
+        Ok((
+            connector.clone(),
+            session.profile.environment == "production",
+        ))
+    }
+
+    async fn admin_connector(&self, id: &str) -> Result<Arc<dyn Connector>> {
+        let sessions = self.sessions.read().await;
+        let session = sessions
+            .get(id)
+            .filter(|s| s.desktop_open && s.profile.engine == Engine::Postgres)
+            .ok_or_else(|| Failure::new("disconnected", "Connect to PostgreSQL first."))?;
+        session.check_process()?;
         Ok(session.connector.clone())
+    }
+
+    pub async fn pg_catalog(&self, id: &str, editor: &admin::PgEditor) -> Result<admin::PgCatalog> {
+        self.admin_connector(id).await?.pg_catalog(editor).await
+    }
+
+    pub async fn pg_apply(
+        &self,
+        id: &str,
+        catalog: &admin::PgCatalog,
+        draft: &admin::PgDraft,
+        password: &str,
+        remove: bool,
+        reviewed: &str,
+    ) -> Result<()> {
+        let _lock = self.lock_connection(id).await?;
+        let connector = self.admin_connector(id).await?;
+        let plan = draft.plan(catalog, password, remove)?;
+        if plan.preview() != reviewed {
+            return Err(Failure::new(
+                "stale",
+                "Review the updated SQL before applying changes.",
+            ));
+        }
+        if let admin::PgEditor::Database(Some(old)) = &draft.editor
+            && (remove || *old != draft.name)
+        {
+            let child = self
+                .sessions
+                .write()
+                .await
+                .get_mut(id)
+                .unwrap()
+                .databases
+                .remove(old);
+            if let Some(child) = child {
+                child.close_database().await;
+            }
+        }
+        connector
+            .pg_apply(&draft.editor, catalog, &plan, password)
+            .await
+    }
+
+    pub async fn session(&self, id: &str) -> Result<Arc<dyn Connector>> {
+        Ok(self.desktop_target(id).await?.0)
     }
 
     pub async fn objects(&self, id: &str, namespace: &Namespace) -> Result<Vec<Object>> {
@@ -365,25 +468,14 @@ impl Workspace {
         change: &RowChange,
         confirmed: bool,
     ) -> Result<()> {
-        let session = {
-            let sessions = self.sessions.read().await;
-            let session = sessions
-                .get(id)
-                .filter(|session| session.desktop_open)
-                .ok_or_else(|| {
-                    Failure::new("disconnected", "Connect to the database to continue.")
-                })?;
-            session.check_process()?;
-            if (session.profile.environment == "production" || matches!(change, RowChange::Delete))
-                && !confirmed
-            {
-                return Err(Failure::new(
-                    "confirmation",
-                    "Confirm the row change to continue.",
-                ));
-            }
-            session.connector.clone()
-        };
+        let (session, production) = self.desktop_target(id).await?;
+        if (production || matches!(change, RowChange::Delete)) && !confirmed {
+            return Err(Failure::new(
+                "confirmation",
+                "Confirm the row change to continue.",
+            ));
+        }
+
         session.mutate_row(object, key, change).await
     }
 
@@ -398,23 +490,14 @@ impl Workspace {
         if sql.trim().is_empty() {
             return Err(Failure::new("validation", "Enter a SQL query."));
         }
-        let session = {
-            let sessions = self.sessions.read().await;
-            let session = sessions
-                .get(id)
-                .filter(|session| session.desktop_open)
-                .ok_or_else(|| {
-                    Failure::new("disconnected", "Connect to the database to continue.")
-                })?;
-            session.check_process()?;
-            if session.profile.environment == "production" && !confirmed {
-                return Err(Failure::new(
-                    "confirmation",
-                    "Confirm before running this query in production.",
-                ));
-            }
-            session.connector.clone()
-        };
+        let (session, production) = self.desktop_target(id).await?;
+        if production && !confirmed {
+            return Err(Failure::new(
+                "confirmation",
+                "Confirm before running this query in production.",
+            ));
+        }
+
         let operation = Arc::new(Operation::default());
         {
             let mut in_flight = self.in_flight.write().await;

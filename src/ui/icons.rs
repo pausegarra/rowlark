@@ -28,6 +28,9 @@ impl AssetSource for Icons {
             "braces" => {
                 r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></svg>"##
             }
+            "layers-3" => {
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5Z"/><path d="m2 12 10 5 10-5M2 17l10 5 10-5"/></svg>"##
+            }
             "table-2" => {
                 r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18"/></svg>"##
             }
@@ -131,5 +134,23 @@ impl AssetSource for Icons {
 
     fn list(&self, _path: &str) -> Result<Vec<SharedString>> {
         Ok(Vec::new())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AssetSource, Icons};
+    use gpui::SvgRenderer;
+    use std::sync::Arc;
+
+    #[test]
+    fn table_and_view_icons_render_visible_pixels() {
+        let renderer = SvgRenderer::new(Arc::new(Icons));
+        for path in ["table-2.svg", "layers-3.svg"] {
+            let svg = Icons.load(path).unwrap().expect(path);
+            let image = renderer.render_single_frame(&svg, 1.).unwrap();
+            let pixels = image.as_bytes(0).unwrap();
+            assert!(pixels.chunks_exact(4).any(|pixel| pixel[3] > 0), "{path}");
+        }
     }
 }

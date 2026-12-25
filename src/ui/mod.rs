@@ -1,5 +1,7 @@
+mod admin;
 mod connection;
 pub(crate) mod icons;
+mod pg_explorer;
 pub(crate) mod query;
 mod query_flow;
 mod tables;
@@ -18,7 +20,7 @@ use uuid::Uuid;
 
 use crate::{
     context::workspace::{
-        domain::{Engine, Namespace, Object, Profile},
+        domain::{Engine, Namespace, Object, Profile, connection_target},
         infrastructure::desktop::Desktop,
     },
     preferences::{Preferences, QueryRecord, Tab, Theme, WindowPosition},
@@ -79,6 +81,7 @@ enum Connection {
 
 #[derive(Clone)]
 enum Dialog {
+    Admin,
     Connection,
     Manage(Profile),
     Delete(Profile),
@@ -118,6 +121,9 @@ pub struct Rowlark {
     previous_focus: Option<FocusHandle>,
     saved_title: Entity<SqlEditor>,
     dialog: Option<Dialog>,
+    admin: Option<admin::Admin>,
+    pg_explorers: HashMap<String, pg_explorer::PgExplorer>,
+    pg_menu: Option<pg_explorer::ItemMenu>,
     connection_form: Option<connection::ConnectionForm>,
     dialog_error: Option<String>,
     dialog_busy: bool,
@@ -229,6 +235,9 @@ impl Rowlark {
             previous_focus: None,
             saved_title,
             dialog: None,
+            admin: None,
+            pg_explorers: HashMap::new(),
+            pg_menu: None,
             connection_form: None,
             dialog_busy: false,
             dialog_error: None,
@@ -281,6 +290,9 @@ impl Rowlark {
         if let Some(form) = &self.connection_form {
             form.set_palette(p, cx);
         }
+        if let Some(form) = &self.admin {
+            form.set_palette(p, cx);
+        }
         for pane in self.table_views.values() {
             pane.update(cx, |pane, cx| pane.set_palette(p, cx));
         }
@@ -307,17 +319,11 @@ impl Rowlark {
                         });
                         this.profiles = profiles;
                         this.prefs.tabs.retain(|tab| {
-                            this.profiles
-                                .iter()
-                                .any(|profile| profile.id == tab.connection_id())
+                            this.profiles.iter().any(|profile| {
+                                profile.id == connection_target(tab.connection_id()).0
+                            })
                         });
-                        if this.active().is_none() {
-                            this.prefs.active = this
-                                .prefs
-                                .tabs
-                                .first()
-                                .map_or_else(String::new, |tab| tab.id().to_owned());
-                        }
+                        this.ensure_visible_tab();
                         let active = this.active().map(|tab| tab.connection_id().to_owned());
                         if let Some(id) = active {
                             this.connection_focus = id.clone();
@@ -385,8 +391,34 @@ impl Rowlark {
             .find(|tab| tab.id() == self.prefs.active)
     }
 
-    fn profile(&self, id: &str) -> Option<&Profile> {
-        self.profiles.iter().find(|profile| profile.id == id)
+    fn base_profile(&self, id: &str) -> Option<&Profile> {
+        let (root, database) = connection_target(id);
+        self.profiles
+            .iter()
+            .find(|profile| profile.id == root && (database.is_none() || profile.postgres_server()))
+    }
+
+    fn profile(&self, id: &str) -> Option<Profile> {
+        let mut profile = self.base_profile(id)?.clone();
+        if let (_, Some(name)) = connection_target(id) {
+            profile.id = id.to_owned();
+            profile.database = name.to_owned();
+        }
+        Some(profile)
+    }
+
+    fn ensure_visible_tab(&mut self) {
+        if self
+            .active()
+            .is_none_or(|tab| self.base_profile(tab.connection_id()).is_none())
+        {
+            self.prefs.active = self
+                .prefs
+                .tabs
+                .iter()
+                .find(|tab| self.base_profile(tab.connection_id()).is_some())
+                .map_or_else(String::new, |tab| tab.id().to_owned());
+        }
     }
 
     fn online(&self, id: &str) -> bool {
@@ -394,13 +426,21 @@ impl Rowlark {
     }
 
     fn ensure_connection(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.profile(&id).is_none()
+        if self.base_profile(&id).is_none()
             || matches!(
                 self.connections.get(&id),
                 Some(Connection::Loading | Connection::Online(_) | Connection::Closing)
             )
         {
             return;
+        }
+        let (root, database) = connection_target(&id);
+        if database.is_some() {
+            self.expanded.insert(root.to_owned());
+            if !self.online(root) {
+                self.ensure_connection(root.to_owned(), cx);
+                return;
+            }
         }
         self.connections.insert(id.clone(), Connection::Loading);
         let generation = Uuid::new_v4();
@@ -425,6 +465,22 @@ impl Rowlark {
                     Err(error) => Connection::Failed(error),
                 };
                 this.connections.insert(id.clone(), state);
+                if this.online(&id)
+                    && connection_target(&id).1.is_none()
+                    && let Some(profile) = this.base_profile(&id)
+                    && profile.engine == Engine::Postgres
+                    && (!profile.postgres_server()
+                        || this.pg_explorers.get(&id).is_some_and(|pg| pg.users))
+                {
+                    this.load_pg_explorer(id.clone(), cx);
+                }
+                if this.online(&id)
+                    && let Some(active) = this.active().map(|tab| tab.connection_id().to_owned())
+                    && active != id
+                    && connection_target(&active).0 == id
+                {
+                    this.ensure_connection(active, cx);
+                }
                 this.refresh_query_catalog(&id, cx);
                 cx.notify();
             });
@@ -473,15 +529,24 @@ impl Rowlark {
         cx.notify();
     }
 
+    fn clear_connection(&mut self, root: &str) {
+        self.pg_explorers.remove(root);
+        self.pg_menu = None;
+        let keep = |id: &String| connection_target(id).0 != root;
+        self.connection_generation.retain(|id, _| keep(id));
+        self.connections.retain(|id, _| keep(id));
+        self.catalog.retain(|(id, _), _| keep(id));
+        self.columns.retain(|(id, _, _), _| keep(id));
+        self.expanded.retain(keep);
+        self.expanded_namespaces.retain(|(id, _)| keep(id));
+    }
+
     fn disconnect(&mut self, id: String, cx: &mut Context<Self>) {
         if matches!(self.connections.get(&id), Some(Connection::Closing)) {
             return;
         }
-        self.connection_generation.remove(&id);
+        self.clear_connection(&id);
         self.connections.insert(id.clone(), Connection::Closing);
-        self.catalog.retain(|(connection, _), _| connection != &id);
-        self.columns
-            .retain(|(connection, _, _), _| connection != &id);
         let workspace = self.desktop.workspace.clone();
         let connection = id.clone();
         let task = self
@@ -493,6 +558,9 @@ impl Rowlark {
                 .map_err(|error| error.to_string())
                 .and_then(|result| result.map_err(|error| error.message));
             let _ = entity.update(cx, |this, cx| {
+                if !matches!(this.connections.get(&id), Some(Connection::Closing)) {
+                    return;
+                }
                 this.connections.remove(&id);
                 this.refresh_query_catalog(&id, cx);
                 if let Err(error) = result {
@@ -507,6 +575,7 @@ impl Rowlark {
 
     fn select_tab(&mut self, id: String, cx: &mut Context<Self>) {
         self.prefs.active = id;
+        self.ensure_visible_tab();
         if let Some(connection) = self.active().map(|tab| tab.connection_id().to_owned()) {
             self.connection_focus = connection.clone();
             if !self.connections.contains_key(&connection) {
@@ -558,11 +627,18 @@ impl Rowlark {
                 self.active()
                     .and_then(|tab| self.profile(tab.connection_id()))
             })
-            .or_else(|| self.profiles.first());
+            .or_else(|| self.profiles.first().cloned());
         let Some(profile) = profile else {
             self.open_connection(None, window, cx);
             return;
         };
+        if profile.postgres_server() {
+            self.prefs.explorer = true;
+            self.expanded.insert(profile.id.clone());
+            self.ensure_connection(profile.id, cx);
+            self.notify("Select a database in the explorer first.", cx);
+            return;
+        }
         let connection_id = profile.id.clone();
         let id = Uuid::new_v4().to_string();
         let (title, sql, location) =
@@ -619,6 +695,7 @@ impl Rowlark {
         if self.dialog.is_none() {
             self.previous_focus = window.focused(cx);
         }
+        self.pg_menu = None;
         self.dialog = Some(dialog);
         self.dialog_error = None;
         self.dialog_focus.focus(window, cx);
@@ -635,6 +712,7 @@ impl Rowlark {
             query.confirmation = None;
         }
         self.dialog = None;
+        self.admin = None;
         self.connection_form = None;
         self.dialog_error = None;
         self.previous_focus
@@ -789,6 +867,167 @@ impl Rowlark {
             )
     }
 
+    fn matches_catalog(&self, id: &str, token: &str) -> bool {
+        let Some(Connection::Online(namespaces)) = self.connections.get(id) else {
+            return false;
+        };
+        namespaces.iter().any(|ns| ns.name.to_lowercase().contains(token)
+            || matches!(self.catalog.get(&(id.to_owned(), ns.name.clone())),
+                Some(CatalogEntry::Ready(objects)) if objects.iter().any(|object| object.name.to_lowercase().contains(token))))
+    }
+
+    fn schema_tree(
+        &self,
+        mut tree: Stateful<Div>,
+        id: &str,
+        namespaces: &[Namespace],
+        token: &str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let indent = if self
+            .base_profile(id)
+            .is_some_and(|p| p.engine == Engine::Postgres)
+        {
+            28.
+        } else {
+            14.
+        };
+        let matches = |s: &str| s.to_lowercase().contains(token);
+        for namespace in namespaces {
+            let key = (id.to_owned(), namespace.name.clone());
+            let entry = self.catalog.get(&key);
+            let items = match entry {
+                Some(CatalogEntry::Ready(objects)) => objects
+                    .iter()
+                    .filter(|object| matches(&namespace.name) || matches(&object.name))
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            };
+            if !matches(&namespace.name)
+                && items.is_empty()
+                && matches!(entry, Some(CatalogEntry::Ready(_)))
+            {
+                continue;
+            }
+            let open =
+                self.expanded_namespaces.contains(&key) || (!token.is_empty() && !items.is_empty());
+            let selection = namespace.clone();
+            let select_key = key.clone();
+            let ns_name = namespace.name.clone();
+            tree = tree.child(
+                div()
+                    .id(SharedString::from(format!("namespace:{id}:{ns_name}")))
+                    .ml(px(indent))
+                    .h(px(30.))
+                    .px(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .focusable()
+                    .tab_stop(true)
+                    .hover(move |d| d.bg(p.hover))
+                    .child(icon(
+                        if open {
+                            "chevron-down"
+                        } else {
+                            "chevron-right"
+                        },
+                        p.muted,
+                        13.,
+                    ))
+                    .child(icon(
+                        if open { "folder-open" } else { "folder-closed" },
+                        p.muted,
+                        15.,
+                    ))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_ellipsis()
+                            .child(ns_name.clone()),
+                    )
+                    .when_some(namespace.location.clone(), |d, location| {
+                        d.child(div().text_size(px(9.)).text_color(p.muted).child(location))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.connection_focus = select_key.0.clone();
+                        if this.expanded_namespaces.insert(select_key.clone()) {
+                            this.load_namespace(select_key.0.clone(), selection.clone(), cx);
+                        } else {
+                            this.expanded_namespaces.remove(&select_key);
+                        }
+                        cx.notify();
+                    })),
+            );
+            if !open {
+                continue;
+            }
+            match entry {
+                Some(CatalogEntry::Loading) => {
+                    tree = tree.child(tree_message("Loading tables…", false, p))
+                }
+                Some(CatalogEntry::Failed(error)) => {
+                    tree = tree.child(tree_message(error, true, p))
+                }
+                Some(CatalogEntry::Ready(_)) if items.is_empty() => {
+                    tree = tree.child(tree_message(
+                        if token.is_empty() {
+                            "No tables or views"
+                        } else {
+                            "No matches"
+                        },
+                        false,
+                        p,
+                    ))
+                }
+                _ => {}
+            }
+            for object in items {
+                let active = matches!(self.active(), Some(Tab::Table { connection_id, object: current, .. })
+                        if connection_id == id && object.name == current.name && object.namespace == current.namespace);
+                let selected_object = object.clone();
+                let selected_profile = id.to_owned();
+                tree = tree.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "object:{id}:{ns_name}:{}",
+                            object.name
+                        )))
+                        .ml(px(indent + 14.))
+                        .px(px(6.))
+                        .h(px(30.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(6.))
+                        .when(active, |d| d.bg(p.selected).text_color(p.accent_text))
+                        .cursor_pointer()
+                        .focusable()
+                        .tab_stop(true)
+                        .hover(move |d| d.bg(if active { p.selected } else { p.hover }))
+                        .child(icon(
+                            if object.kind.contains("view") {
+                                "layers-3"
+                            } else {
+                                "table-2"
+                            },
+                            if active { p.accent } else { p.muted },
+                            14.,
+                        ))
+                        .child(div().min_w_0().text_ellipsis().child(object.name.clone()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_table(selected_profile.clone(), selected_object.clone(), cx);
+                        })),
+                );
+            }
+        }
+        tree
+    }
+
     fn explorer(&self, viewport: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let width = self.width(viewport);
@@ -806,9 +1045,12 @@ impl Rowlark {
                 Some(Connection::Online(namespaces)) => namespaces.as_slice(),
                 _ => &[],
             };
-            let matching_children = !token.is_empty() && namespaces.iter().any(|ns| matches(&ns.name)
-                || matches!(self.catalog.get(&(id.clone(), ns.name.clone())),
-                    Some(CatalogEntry::Ready(objects)) if objects.iter().any(|object| matches(&object.name))));
+            let matching_children = !token.is_empty()
+                && if profile.engine == Engine::Postgres {
+                    self.pg_matches(profile, namespaces, &token)
+                } else {
+                    self.matches_catalog(id, &token)
+                };
             if !matches(&profile.name)
                 && !matches(engine_name(profile.engine))
                 && !matching_children
@@ -928,139 +1170,10 @@ impl Rowlark {
                 Some(Connection::Failed(error)) => tree = tree.child(tree_message(error, true, p)),
                 _ => {}
             }
-            for namespace in namespaces {
-                let key = (id.clone(), namespace.name.clone());
-                let entry = self.catalog.get(&key);
-                let items = match entry {
-                    Some(CatalogEntry::Ready(objects)) => objects
-                        .iter()
-                        .filter(|object| matches(&namespace.name) || matches(&object.name))
-                        .collect::<Vec<_>>(),
-                    _ => Vec::new(),
-                };
-                if !matches(&namespace.name)
-                    && items.is_empty()
-                    && matches!(entry, Some(CatalogEntry::Ready(_)))
-                {
-                    continue;
-                }
-                let open = self.expanded_namespaces.contains(&key)
-                    || (!token.is_empty() && !items.is_empty());
-                let selection = namespace.clone();
-                let select_key = key.clone();
-                let ns_name = namespace.name.clone();
-                tree = tree.child(
-                    div()
-                        .id(SharedString::from(format!("namespace:{id}:{ns_name}")))
-                        .ml(px(14.))
-                        .h(px(30.))
-                        .px(px(6.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .focusable()
-                        .tab_stop(true)
-                        .hover(move |d| d.bg(p.hover))
-                        .child(icon(
-                            if open {
-                                "chevron-down"
-                            } else {
-                                "chevron-right"
-                            },
-                            p.muted,
-                            13.,
-                        ))
-                        .child(icon(
-                            if open { "folder-open" } else { "folder-closed" },
-                            p.muted,
-                            15.,
-                        ))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .text_ellipsis()
-                                .child(ns_name.clone()),
-                        )
-                        .when_some(namespace.location.clone(), |d, location| {
-                            d.child(div().text_size(px(9.)).text_color(p.muted).child(location))
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.expanded_namespaces.insert(select_key.clone()) {
-                                this.load_namespace(select_key.0.clone(), selection.clone(), cx);
-                            } else {
-                                this.expanded_namespaces.remove(&select_key);
-                            }
-                            cx.notify();
-                        })),
-                );
-                if !open {
-                    continue;
-                }
-                match entry {
-                    Some(CatalogEntry::Loading) => {
-                        tree = tree.child(tree_message("Loading tables…", false, p))
-                    }
-                    Some(CatalogEntry::Failed(error)) => {
-                        tree = tree.child(tree_message(error, true, p))
-                    }
-                    Some(CatalogEntry::Ready(_)) if items.is_empty() => {
-                        tree = tree.child(tree_message(
-                            if token.is_empty() {
-                                "No tables or views"
-                            } else {
-                                "No matches"
-                            },
-                            false,
-                            p,
-                        ))
-                    }
-                    _ => {}
-                }
-                for object in items {
-                    let active = matches!(self.active(), Some(Tab::Table { connection_id, object: current, .. })
-                        if connection_id == id && object.name == current.name && object.namespace == current.namespace);
-                    let selected_object = object.clone();
-                    let selected_profile = id.clone();
-                    tree = tree.child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "object:{id}:{ns_name}:{}",
-                                object.name
-                            )))
-                            .ml(px(28.))
-                            .px(px(6.))
-                            .h(px(30.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .rounded(px(6.))
-                            .when(active, |d| d.bg(p.selected).text_color(p.accent_text))
-                            .cursor_pointer()
-                            .focusable()
-                            .tab_stop(true)
-                            .hover(move |d| d.bg(if active { p.selected } else { p.hover }))
-                            .child(icon(
-                                if object.kind.contains("view") {
-                                    "layers-3"
-                                } else {
-                                    "table-2"
-                                },
-                                if active { p.accent } else { p.muted },
-                                14.,
-                            ))
-                            .child(div().min_w_0().text_ellipsis().child(object.name.clone()))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_table(
-                                    selected_profile.clone(),
-                                    selected_object.clone(),
-                                    cx,
-                                );
-                            })),
-                    );
-                }
+            if profile.engine == Engine::Postgres && self.online(id) {
+                tree = self.pg_tree(tree, profile, namespaces, &token, cx);
+            } else {
+                tree = self.schema_tree(tree, id, namespaces, &token, cx);
             }
         }
         if self.profiles.is_empty() && self.profiles_loaded {
@@ -1224,9 +1337,13 @@ impl Rowlark {
                 self.prefs
                     .tabs
                     .iter()
-                    .filter(|tab| self.profile(tab.connection_id()).is_some())
+                    .filter(|tab| self.base_profile(tab.connection_id()).is_some())
                     .map(|tab| {
                         let id = tab.id().to_string();
+                        let title = match connection_target(tab.connection_id()).1 {
+                            Some(db) => format!("{db} · {}", tab.title()),
+                            None => tab.title().to_owned(),
+                        };
                         let close = id.clone();
                         let is_active = id == self.prefs.active;
                         let busy = self.tab_busy(&id, cx);
@@ -1257,7 +1374,7 @@ impl Rowlark {
                                     .hover(move |d| d.text_color(p.accent_text))
                                     .role(Role::Tab)
                                     .aria_selected(is_active)
-                                    .aria_label(tab.title().to_string())
+                                    .aria_label(title.clone())
                                     .child(icon(
                                         match tab {
                                             Tab::Query { .. } => "square-terminal",
@@ -1271,12 +1388,7 @@ impl Rowlark {
                                         if is_active { p.accent } else { p.muted },
                                         15.,
                                     ))
-                                    .child(
-                                        div()
-                                            .text_ellipsis()
-                                            .min_w_0()
-                                            .child(tab.title().to_owned()),
-                                    )
+                                    .child(div().text_ellipsis().min_w_0().child(title))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.select_tab(id.clone(), cx)
                                     })),
@@ -1310,7 +1422,7 @@ impl Rowlark {
         let active = self.active().cloned();
         if let Some(tab) = active {
             let id = tab.id().to_owned();
-            if let Some(profile) = self.profile(tab.connection_id()).cloned() {
+            if let Some(profile) = self.profile(tab.connection_id()) {
                 return match tab {
                     Tab::Table { object, .. } => {
                         let entity = self.table_views.get(&id).cloned().unwrap_or_else(|| {
@@ -1381,7 +1493,7 @@ impl Rowlark {
             .push(cx.subscribe(pane, move |this, _, event, cx| match event {
                 TableEvent::Query(object) => {
                     if let Some(profile) = this.profile(&connection) {
-                        let sql = query_flow::object_sql(profile, object);
+                        let sql = query_flow::object_sql(&profile, object);
                         let location = object.location.clone();
                         let id = Uuid::new_v4().to_string();
                         this.prefs.tabs.push(Tab::Query {
@@ -1414,7 +1526,9 @@ impl Rowlark {
             .active()
             .and_then(|tab| self.profile(tab.connection_id()))
             .or_else(|| self.profile(&self.connection_focus));
-        let state = profile.and_then(|profile| self.connections.get(&profile.id));
+        let state = profile
+            .as_ref()
+            .and_then(|profile| self.connections.get(&profile.id));
         let state_color = match state {
             Some(Connection::Online(_)) => p.green,
             Some(Connection::Loading | Connection::Closing) => p.yellow,
@@ -1423,13 +1537,16 @@ impl Rowlark {
         };
         let details = match (profile, state) {
             (Some(profile), Some(Connection::Loading)) => format!("Connecting {}…", profile.name),
-            (Some(profile), _) => format!("{} · {}", profile.name, engine_name(profile.engine)),
+            (Some(profile), _) => match connection_target(&profile.id).1 {
+                Some(db) => format!("{} · {db}", profile.name),
+                None => format!("{} · {}", profile.name, engine_name(profile.engine)),
+            },
             (None, _) => "No active connection".into(),
         };
         let count = self
-            .connections
-            .values()
-            .filter(|state| matches!(state, Connection::Online(_)))
+            .profiles
+            .iter()
+            .filter(|profile| self.online(&profile.id))
             .count();
         let connections = if count == 1 {
             "active connection"
@@ -1508,7 +1625,9 @@ impl Render for Rowlark {
             }))
             .on_action(cx.listener(|_, _: &CloseWindow, _, cx| cx.hide()))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                if let Some(form) = &mut this.connection_form
+                if this.pg_menu.take().is_some() {
+                    cx.notify();
+                } else if let Some(form) = &mut this.connection_form
                     && form.choices.take().is_some()
                 {
                     cx.notify();
@@ -1578,6 +1697,9 @@ impl Render for Rowlark {
                     ),
             )
             .child(self.statusbar())
+            .when_some(self.pg_menu.clone(), |d, menu| {
+                d.child(self.pg_item_menu(menu, cx))
+            })
             .when_some(self.dialog.clone(), |d, dialog| {
                 d.child(self.render_dialog(dialog, window, cx))
             })
