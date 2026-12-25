@@ -113,6 +113,20 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub fn retarget(&mut self, from: &str, to: &str) {
+        for tab in &mut self.tabs {
+            let (Tab::Query { connection_id, .. } | Tab::Table { connection_id, .. }) = tab;
+            if connection_id == from {
+                *connection_id = to.to_owned();
+            }
+        }
+        for record in self.saved.iter_mut().chain(&mut self.history) {
+            if record.connection_id == from {
+                record.connection_id = to.to_owned();
+            }
+        }
+    }
+
     pub async fn load(folder: &Path, webkit: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         match std::fs::read(folder.join("workspace-v1.json")) {
             Ok(bytes) => return Ok(serde_json::from_slice(&bytes)?),

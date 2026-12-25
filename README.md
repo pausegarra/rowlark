@@ -29,9 +29,19 @@ If Rowlark reports an import failure, quit and relaunch after restoring access t
 
 Choose **New connection** to get started.
 
-- **PostgreSQL and MySQL.** Enter the host, port, user, and database, or import a connection URI. TLS and custom CA certificates are configurable. For SSH tunnels, add the host to `known_hosts` and provide a key through your SSH agent or by file path. Connect directly to verify the server hostname with TLS.
+- **PostgreSQL and MySQL.** Enter the host, port, and user, or import a connection URI. Leave **Database** blank to browse accessible databases. For PostgreSQL, Rowlark lists databases via `postgres`, trying the database named after your user if `postgres` is missing or inaccessible. Select a database in the explorer to load its schemas and target **New query**. Each tab keeps its own database. Enter a database in the profile to connect directly to it. TLS and custom CA certificates are configurable. For SSH tunnels, add the host to `known_hosts` and provide a key through your SSH agent or by file path. Connect directly to verify the server hostname with TLS.
 - **BigQuery.** Set the data project, the execution project if different, and the location. Rowlark uses Application Default Credentials (ADC). When local user credentials are missing or Google requires you to sign in again, Rowlark uses `gcloud auth login --update-adc --force --no-activate` to open the browser. Install the Google Cloud CLI to use this flow. Credentials specified by `GOOGLE_APPLICATION_CREDENTIALS` take priority.
 - **SQLite.** Choose **SQLite**, then click **Choose SQLite file** or drag a database from Finder into the file area. **Save connection** stores its path. Every reconnect opens the same file. If you move it, edit the connection and choose its new location.
+
+## Administer PostgreSQL
+
+Expand a connected PostgreSQL profile. Switch between **Databases** and **Users** in the explorer. Right-click a row to edit it or choose **Delete database** or **Delete user**. Review the SQL and select **Confirm deletion** to proceed. F2 opens the editor for the focused row. These actions use the connected account's PostgreSQL privileges. When a profile specifies one database, its schemas open in the tree. Other databases in the list can be managed from their context menus.
+
+To create a database with its own login, select **Users** and click **Add user** at the end of the list. Keep **LOGIN** enabled and enter a password. Review and apply, then choose **Databases → Add database** and select that role as **OWNER**.
+
+Both editors manage direct **CONNECT**, **CREATE** and **TEMPORARY** grants. A diamond indicates effective access without a direct grant. Revoking a grant does not override access from other roles or **PUBLIC**. The **PUBLIC** row affects every user. **Objects** opens schema and table permissions for a saved database and role, including schema **USAGE** and table **SELECT**, **INSERT**, **UPDATE** and **DELETE**. These changes apply to existing objects only.
+
+Use **Review SQL** before applying. Passwords are masked in the review and excluded from Rowlark history. If you change the connected user's password, update the saved connection too. PostgreSQL commits database creation separately from grants. If grants fail, edit the created database to retry. To rename or drop a database, connect through a different database and close other sessions using it. Rowlark never forces other users to disconnect.
 
 ## Query results
 

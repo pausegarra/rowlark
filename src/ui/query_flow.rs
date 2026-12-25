@@ -783,7 +783,7 @@ impl Rowlark {
         if !self.online(&connection_id) {
             return;
         }
-        let Some(profile) = self.profile(&connection_id).cloned() else {
+        let Some(profile) = self.profile(&connection_id) else {
             return;
         };
         let Some(view) = self.query_views.get_mut(&id) else {
@@ -1046,6 +1046,7 @@ impl Rowlark {
         let body = div().flex().flex_col().gap(px(8.))
             .when(production, |d| d.child(notice("This statement will run in production using the permissions of this connection.", p, true)))
             .child(format!("Connection   {}", profile.name))
+            .when(profile.engine == Engine::Postgres, |d| d.child(format!("Database   {}", profile.database)))
             .when_some(confirm.estimate.as_ref(), |d, estimate| {
                 d.child(format!("Execution project   {}", if profile.billing_project.is_empty() { &profile.project } else { &profile.billing_project }))
                     .child(format!("Location   {}", confirm.location.as_deref().unwrap_or(&profile.location)))
